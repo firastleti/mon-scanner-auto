@@ -15,6 +15,7 @@ type ReportTab = 'diagnostic' | 'budget' | 'inspection' | 'achat';
 type CheckStatus = 'pending' | 'ok' | 'defect' | 'verify';
 
 const PENDING_STRIPE_STATE_KEY = 'scanner_auto_pending_stripe_state';
+const IS_DEV = process.env.NODE_ENV === 'development';
 
 const DEMO_SCENARIO: {
   label: string;
@@ -124,7 +125,6 @@ export default function HomePage() {
   const [evaluation, setEvaluation] = useState<EngineEvaluationResult | null>(null);
   const [isDemoMode, setIsDemoMode] = useState(false);
   const [isLocalHost, setIsLocalHost] = useState(false);
-  const [showDebugJson, setShowDebugJson] = useState(false);
   const [showLbcGuide, setShowLbcGuide] = useState(false);
 
   const [manualMotor, setManualMotor] = useState('');
@@ -141,7 +141,7 @@ export default function HomePage() {
   const [messageTone, setMessageTone] = useState<SellerMessageTone>('courtois');
   const [checklistStates, setChecklistStates] = useState<Record<number, CheckStatus>>({});
   const [fieldNote, setFieldNote] = useState('');
-  const [copiedKey, setCopiedKey] = useState<'seller' | 'rar' | 'magic' | null>(null);
+  const [copiedKey, setCopiedKey] = useState<'seller' | 'rar' | 'magic' | 'attestation' | null>(null);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
 
   const [hunterEmail, setHunterEmail] = useState('');
@@ -156,10 +156,8 @@ export default function HomePage() {
     if (typeof window === 'undefined') return;
     const local =
       window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-    setIsLocalHost(local);
-
     const params = new URLSearchParams(window.location.search);
-    setShowDebugJson(local || params.get('debug') === '1');
+    setIsLocalHost(local || params.get('test') === '1');
 
     // 1. Retour depuis Stripe Checkout
     const checkoutStatus = params.get('checkout');
@@ -319,14 +317,47 @@ export default function HomePage() {
     saveVisitState(checklistStates, value);
   }
 
-  const checklistProgress = useMemo(() => {
+  const checklistSummary = useMemo(() => {
     const total = fullReport?.inspectionChecklist.length ?? 0;
-    if (total === 0) return { completed: 0, total: 0, percent: 0 };
-    const completed = Object.values(checklistStates).filter((s) => s && s !== 'pending').length;
+    const values = Object.values(checklistStates);
+    const okCount = values.filter((s) => s === 'ok').length;
+    const defectCount = values.filter((s) => s === 'defect').length;
+    const verifyCount = values.filter((s) => s === 'verify').length;
+    const completed = okCount + defectCount + verifyCount;
+    const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
+
+    let verdictLabel = 'Inspection en cours';
+    let verdictClass = 'bg-slate-800 text-slate-300 border-slate-700';
+    let barClass = 'bg-emerald-500';
+
+    if (defectCount >= 2) {
+      verdictLabel = `Stop : ${defectCount} défauts critiques relevés`;
+      verdictClass = 'bg-red-950 text-red-300 border-red-700';
+      barClass = 'bg-red-500';
+    } else if (defectCount === 1) {
+      verdictLabel = 'Vigilance : 1 défaut constaté (à négocier ou éclaircir)';
+      verdictClass = 'bg-red-950/80 text-red-200 border-red-700';
+      barClass = 'bg-red-500';
+    } else if (verifyCount > 0) {
+      verdictLabel = `À éclaircir : ${verifyCount} point(s) à vérifier avant signature`;
+      verdictClass = 'bg-amber-950 text-amber-300 border-amber-700';
+      barClass = 'bg-amber-400';
+    } else if (total > 0 && okCount === total) {
+      verdictLabel = 'Feu vert terrain : tous les points sont OK';
+      verdictClass = 'bg-emerald-950 text-emerald-300 border-emerald-700';
+      barClass = 'bg-emerald-500';
+    }
+
     return {
-      completed,
       total,
-      percent: Math.round((completed / total) * 100),
+      completed,
+      okCount,
+      defectCount,
+      verifyCount,
+      percent,
+      verdictLabel,
+      verdictClass,
+      barClass,
     };
   }, [fullReport, checklistStates]);
 
@@ -453,11 +484,18 @@ export default function HomePage() {
     }
   }
 
-  async function runEvaluationOnExtraction(extractedVehicle: VehicleExtraction) {
+  async function runEvaluationOnExtraction(
+    extractedVehicle: VehicleExtraction,
+    notesOverride?: string
+  ) {
+    const notesToSend = typeof notesOverride === 'string' ? notesOverride : extraNotes;
     const evalRes = await fetch('/api/evaluate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ extraction: extractedVehicle }),
+      body: JSON.stringify({
+        extraction: extractedVehicle,
+        extraNotes: notesToSend.trim() || undefined,
+      }),
     });
 
     const rawEvalText = await evalRes.text();
@@ -549,7 +587,7 @@ export default function HomePage() {
     try {
       setExtraction(DEMO_SCENARIO.mockExtraction);
       syncManualInputs(DEMO_SCENARIO.mockExtraction);
-      await runEvaluationOnExtraction(DEMO_SCENARIO.mockExtraction);
+      await runEvaluationOnExtraction(DEMO_SCENARIO.mockExtraction, DEMO_SCENARIO.notes);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Erreur lors de la démo.';
       setError(message);
@@ -608,7 +646,6 @@ export default function HomePage() {
     setLoadingCheckout(true);
 
     try {
-      // Sauvegarde locale temporaire pour restaurer l'analyse au retour de Stripe
       if (typeof window !== 'undefined' && extraction && evaluation) {
         try {
           window.sessionStorage.setItem(
@@ -665,7 +702,10 @@ export default function HomePage() {
     setActiveTab('diagnostic');
   }
 
-  async function handleCopyText(text: string, key: 'seller' | 'rar' | 'magic') {
+  async function handleCopyText(
+    text: string,
+    key: 'seller' | 'rar' | 'magic' | 'attestation'
+  ) {
     await navigator.clipboard.writeText(text);
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(null), 2000);
@@ -801,7 +841,13 @@ export default function HomePage() {
     fullReport.inspectionChecklist.forEach((item, idx) => {
       const st = checklistStates[idx];
       const prefix =
-        st === 'ok' ? '[OK] ' : st === 'defect' ? '[DÉFAUT] ' : st === 'verify' ? '[À VÉRIFIER] ' : '[  ] ';
+        st === 'ok'
+          ? '[OK] '
+          : st === 'defect'
+            ? '[DÉFAUT] '
+            : st === 'verify'
+              ? '[À VÉRIFIER] '
+              : '[  ] ';
       addParagraph(`${prefix}${item}`);
     });
 
@@ -813,12 +859,19 @@ export default function HomePage() {
     addParagraph(fullReport.sellerMessages[messageTone]);
 
     if (includeCerfaBump) {
-      addSectionTitle('6. Pack Achat Serein — Démarches & Modèle LRAR');
+      addSectionTitle('6. Pack Achat Serein — Démarches, Anti-fraude & LRAR');
       for (let i = 0; i < fullReport.cerfaAndLitigationPack.cessionAndRegistrationSteps.length; i++) {
         addParagraph(
           `${i + 1}. ${fullReport.cerfaAndLitigationPack.cessionAndRegistrationSteps[i]}`
         );
       }
+      y += 2;
+      addParagraph('Sécurité paiement :', 9.5, true);
+      for (const rule of fullReport.cerfaAndLitigationPack.paymentAntiFraudChecklist) {
+        addParagraph(`• ${rule}`, 9);
+      }
+      y += 2;
+      addParagraph(fullReport.cerfaAndLitigationPack.sellerTransparencyAttestation, 8.8, false);
       y += 2;
       addParagraph(fullReport.cerfaAndLitigationPack.registeredMailTemplate, 8.8, false);
     }
@@ -1237,7 +1290,7 @@ export default function HomePage() {
                         )}
                       </div>
                       <ul className="list-disc list-inside text-[11px] text-slate-300 space-y-0.5">
-                        <li><strong>Avant & jour de l’achat :</strong> Vérification des papiers, cession (Cerfa 15776*02) & ANTS.</li>
+                        <li><strong>Jour de l’achat :</strong> Check-list anti-fraude paiement, attestation vendeur & guide Cerfa/ANTS.</li>
                         <li><strong>En cas de litige :</strong> Modèle de Lettre Recommandée (LRAR) pour vice caché.</li>
                       </ul>
                     </div>
@@ -1271,7 +1324,7 @@ export default function HomePage() {
                         onClick={handleLocalTestUnlock}
                         className="w-full rounded-lg border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-300 py-1.5 text-[11px] transition cursor-pointer"
                       >
-                        Simuler le déblocage en local (sans Stripe)
+                        Simuler le déblocage (mode test sans Stripe)
                       </button>
                     )}
 
@@ -1367,7 +1420,7 @@ export default function HomePage() {
                         : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
                     }`}
                   >
-                    3. Terrain ({checklistProgress.completed}/{checklistProgress.total})
+                    3. Terrain ({checklistSummary.completed}/{checklistSummary.total})
                   </button>
                   <button
                     type="button"
@@ -1580,20 +1633,30 @@ export default function HomePage() {
 
                 {activeTab === 'inspection' && (
                   <div className="space-y-4">
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold text-slate-200 print:text-black">
-                          Progression de la visite
+                    {/* VERDICT TERRAIN DYNAMIQUE + BARRE DE PROGRESSION COLORÉE */}
+                    <div className="rounded-lg bg-slate-950 border border-slate-800 p-3 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span
+                          className={`px-2.5 py-1 rounded-full border text-[11px] font-bold ${checklistSummary.verdictClass}`}
+                        >
+                          {checklistSummary.verdictLabel}
                         </span>
-                        <span className="font-mono text-emerald-300 print:text-black">
-                          {checklistProgress.completed} / {checklistProgress.total} points vérifiés
+                        <span className="font-mono text-xs text-slate-300">
+                          {checklistSummary.completed} / {checklistSummary.total} inspectés
                         </span>
                       </div>
+
                       <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden print:bg-slate-200">
                         <div
-                          className="h-full bg-emerald-500 transition-all duration-300"
-                          style={{ width: `${checklistProgress.percent}%` }}
+                          className={`h-full transition-all duration-300 ${checklistSummary.barClass}`}
+                          style={{ width: `${checklistSummary.percent}%` }}
                         />
+                      </div>
+
+                      <div className="flex flex-wrap gap-3 text-[11px] text-slate-400">
+                        <span>OK : <strong className="text-emerald-300">{checklistSummary.okCount}</strong></span>
+                        <span>Défauts : <strong className="text-red-300">{checklistSummary.defectCount}</strong></span>
+                        <span>À vérifier : <strong className="text-amber-300">{checklistSummary.verifyCount}</strong></span>
                       </div>
                     </div>
 
@@ -1672,9 +1735,9 @@ export default function HomePage() {
                 {activeTab === 'achat' && (
                   <div className="space-y-4">
                     {includeCerfaBump ? (
-                      <div className="rounded-xl bg-slate-950 border border-amber-600/50 p-4 space-y-3 print:bg-white print:border-slate-300 print:text-black">
+                      <div className="rounded-xl bg-slate-950 border border-amber-600/50 p-4 space-y-4 print:bg-white print:border-slate-300 print:text-black">
                         <p className="text-xs font-bold uppercase tracking-wider text-amber-300 print:text-black">
-                          Pack Achat Serein & Lettre Recommandée (LRAR)
+                          Pack Achat Serein — Sécurité jour J & Protection Litige
                         </p>
 
                         <div className="space-y-1.5">
@@ -1690,10 +1753,46 @@ export default function HomePage() {
                           </ol>
                         </div>
 
-                        <div className="space-y-2 pt-2 border-t border-slate-800 print:border-slate-300">
+                        <div className="space-y-1.5 pt-3 border-t border-slate-800 print:border-slate-300">
+                          <p className="text-xs font-semibold text-emerald-300 print:text-black">
+                            2. Check-list anti-fraude au paiement
+                          </p>
+                          <ul className="list-disc list-inside text-xs text-slate-300 space-y-1 print:text-black">
+                            {fullReport.cerfaAndLitigationPack.paymentAntiFraudChecklist.map(
+                              (rule, idx) => (
+                                <li key={idx}>{rule}</li>
+                              )
+                            )}
+                          </ul>
+                        </div>
+
+                        <div className="space-y-2 pt-3 border-t border-slate-800 print:border-slate-300">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-xs font-semibold text-emerald-300 print:text-black">
+                              3. Attestation de transparence vendeur (à faire signer le jour J)
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleCopyText(
+                                  fullReport.cerfaAndLitigationPack.sellerTransparencyAttestation,
+                                  'attestation'
+                                )
+                              }
+                              className="text-xs px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 cursor-pointer print:hidden"
+                            >
+                              {copiedKey === 'attestation' ? 'Copié ✓' : 'Copier l’attestation'}
+                            </button>
+                          </div>
+                          <pre className="rounded-lg bg-slate-900 border border-slate-800 p-3 text-xs text-slate-200 whitespace-pre-wrap break-words print:bg-slate-100 print:text-black print:border-slate-300">
+                            {fullReport.cerfaAndLitigationPack.sellerTransparencyAttestation}
+                          </pre>
+                        </div>
+
+                        <div className="space-y-2 pt-3 border-t border-slate-800 print:border-slate-300">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <p className="text-xs font-semibold text-amber-300 print:text-black">
-                              2. Modèle de Lettre Recommandée (LRAR — Litige / Vice caché)
+                              4. Modèle de Lettre Recommandée (LRAR — Litige / Vice caché)
                             </p>
                             <div className="flex items-center gap-2 shrink-0 print:hidden">
                               <button
@@ -1738,7 +1837,7 @@ export default function HomePage() {
                           Pack Achat Serein non inclus
                         </p>
                         <p className="text-xs text-slate-300">
-                          Ajoutez le guide pas-à-pas cession (Cerfa 15776*02 / ANTS) et le modèle de Lettre Recommandée (LRAR) pour sécuriser la remise des clés et vous protéger en cas de vice caché.
+                          Ajoutez la check-list anti-fraude au paiement, l’attestation de transparence vendeur pré-remplie, le guide Cerfa/ANTS et le modèle de Lettre Recommandée (LRAR).
                         </p>
                         <button
                           type="button"
@@ -1833,10 +1932,10 @@ export default function HomePage() {
           </form>
         )}
 
-        {extraction && showDebugJson && (
+        {extraction && IS_DEV && (
           <details className="rounded-xl bg-slate-950 border border-slate-800 p-3 print:hidden">
             <summary className="text-xs font-semibold text-slate-400 cursor-pointer">
-              Voir les données techniques extraites (JSON — mode debug)
+              Voir les données techniques extraites (JSON — développement uniquement)
             </summary>
             <pre
               style={{ colorScheme: 'dark' }}

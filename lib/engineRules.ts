@@ -533,7 +533,68 @@ function buildCostTier(indepCost: number): { tier: CostTier; label: string } {
   return { tier: 'low', label: 'Faible (< 300 €)' };
 }
 
-export function evaluateVehicle(extraction: VehicleExtraction): EngineEvaluationResult {
+function detectListingRedFlags(rawNotes?: string): {
+  scorePenalty: number;
+  alerts: string[];
+  questions: string[];
+} {
+  if (!rawNotes || !rawNotes.trim()) {
+    return { scorePenalty: 0, alerts: [], questions: [] };
+  }
+
+  let scorePenalty = 0;
+  const alerts: string[] = [];
+  const questions: string[] = [];
+
+  if (
+    /carte\s*grise.*(retard|perdu|manquant|à\s*faire|a\s*faire|pas\s*à\s*mon\s*nom|pas\s*a\s*mon\s*nom)|2\s*cartes?\s*grises?/i.test(
+      rawNotes
+    )
+  ) {
+    scorePenalty += 22;
+    alerts.push(
+      'Red flag administratif (annonce) : mention de carte grise en retard, perdue ou non au nom du vendeur — risque majeur de blocage ANTS.'
+    );
+    questions.push(
+      'La carte grise est-elle bien à votre nom exact et à jour avant la vente ?'
+    );
+  }
+
+  if (
+    /vendu\s*en\s*l['’]état|vendue?\s*en\s*l['’]etat|pour\s*pi[eè]ces|sans\s*ct\b|sans\s*contr[oô]le\s*technique/i.test(
+      rawNotes
+    )
+  ) {
+    scorePenalty += 20;
+    alerts.push(
+      'Red flag juridique (annonce) : mention « vendu en l’état », « sans CT » ou « pour pièces » — un CT de moins de 6 mois est obligatoire pour immatriculer un véhicule de plus de 4 ans.'
+    );
+    questions.push(
+      'Un contrôle technique de moins de 6 mois sera-t-il bien fourni pour la vente ?'
+    );
+  }
+
+  if (
+    /\b(import[eé]?|importation|coc\b|certificat\s*de\s*conformit[eé]|malus|plaque\s*ww|quitus\s*fiscal)\b/i.test(
+      rawNotes
+    )
+  ) {
+    scorePenalty += 12;
+    alerts.push(
+      'Vigilance importation (annonce) : véhicule importé ou démarches COC/quitus mentionnées — vérifiez l’éventuel malus CO2/poids et la traçabilité du kilométrage étranger.'
+    );
+    questions.push(
+      'Le véhicule dispose-t-il déjà de sa carte grise française définitive ou du quitus fiscal et du COC ?'
+    );
+  }
+
+  return { scorePenalty, alerts, questions };
+}
+
+export function evaluateVehicle(
+  extraction: VehicleExtraction,
+  sourceNotes?: string
+): EngineEvaluationResult {
   const entretienMentions = Array.isArray(extraction.entretien_mentions)
     ? extraction.entretien_mentions
     : [];
@@ -555,9 +616,14 @@ export function evaluateVehicle(extraction: VehicleExtraction): EngineEvaluation
     (Array.isArray(extraction.releves_kilometrage) && extraction.releves_kilometrage.length > 0) ||
     defautsUtac.length > 0;
 
-  const isVeryIncomplete = !hasMotor && !hasYear && !hasKm && !hasReadingsOrDefects;
+  const listingFlags = detectListingRedFlags(sourceNotes);
+  const isVeryIncomplete =
+    !hasMotor && !hasYear && !hasKm && !hasReadingsOrDefects && listingFlags.alerts.length === 0;
 
-  let rawScore = 6;
+  let rawScore = 6 + listingFlags.scorePenalty;
+  alerts.push(...listingFlags.alerts);
+  sellerQuestions.push(...listingFlags.questions);
+
   let matchedEngineResult: EngineEvaluationResult['matchedEngine'] = null;
   let intrinsicRisk: {
     organGroup: OrganGroup;

@@ -5,6 +5,8 @@ export type SellerMessageTone = 'courtois' | 'technique' | 'negotiation';
 
 export interface CerfaAndLitigationPack {
   cessionAndRegistrationSteps: string[];
+  paymentAntiFraudChecklist: string[];
+  sellerTransparencyAttestation: string;
   registeredMailTemplate: string;
 }
 
@@ -171,6 +173,30 @@ export function buildFullReport(
     'Immatriculation : effectuer la demande de certificat d’immatriculation à votre nom dans un délai d’1 mois maximum avec justificatif d’identité, justificatif de domicile, assurance et contrôle technique valide.',
   ];
 
+  const paymentAntiFraudChecklist: string[] = [
+    'Ne jamais verser d’acompte avant d’avoir vu physiquement le véhicule, la carte grise originale et la pièce d’identité du vendeur.',
+    'Vérifier que le titulaire du compte bancaire (RIB) ou du chèque correspond exactement au nom inscrit sur la carte grise.',
+    'Privilégier un virement bancaire instantané le jour J devant le vendeur (ou un paiement sécurisé type Leboncoin / PayCar) plutôt que des espèces au-delà de 1 000 €.',
+    'En cas de chèque de banque : vérifier l’authenticité en appelant le numéro officiel de l’agence (trouvé par vous-même, jamais celui inscrit sur le chèque) aux heures d’ouverture.',
+  ];
+
+  const sellerTransparencyAttestation = `ATTESTATION DE TRANSPARENCE — VENTE DE VÉHICULE D’OCCASION
+
+Véhicule : ${vehicleTitle}
+Immatriculation : [Numéro d’immatriculation] — VIN : [${extraction.vin ?? 'Numéro VIN'}]
+Date de la vente : [Date] — Prix convenu : [${
+    listedPriceEur !== null ? `${listedPriceEur.toLocaleString('fr-FR')} €` : 'Prix en €'
+  }]
+
+Je soussigné(e) [Prénom Nom du vendeur], vendeur du véhicule désigné ci-dessus, déclare sur l’honneur :
+1. Que le kilométrage affiché au compteur (${kmText}) est sincère à ma connaissance.
+2. Que le véhicule n’a pas subi de sinistre grave non déclaré (VGE / VEI / marbre).
+3. Concernant l’entretien majeur (distribution / courroie / chaîne / embrayage) : [Préciser : remplacé le ... à ... km avec facture / à prévoir par l’acheteur].
+4. Défauts connus et portés à la connaissance de l’acheteur ce jour : [Lister ou indiquer « Aucun défaut connu à ce jour »].
+
+Fait en deux exemplaires à [Ville], le [Date].
+Signature du vendeur : ____________________   Signature de l’acheteur : ____________________`;
+
   const registeredMailTemplate = `Objet : Réclamation relative à l’achat du véhicule ${vehicleTitle} — Lettre recommandée avec avis de réception
 
 Madame, Monsieur [Nom du vendeur],
@@ -215,6 +241,8 @@ Note informative : Ce modèle est fourni à titre purement documentaire et ne co
     },
     cerfaAndLitigationPack: {
       cessionAndRegistrationSteps,
+      paymentAntiFraudChecklist,
+      sellerTransparencyAttestation,
       registeredMailTemplate,
     },
     legalDisclaimers: {
