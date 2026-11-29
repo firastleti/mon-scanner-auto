@@ -47,15 +47,28 @@ export async function POST(req: NextRequest) {
     const origin = req.nextUrl.origin;
     const magicUrl = `${origin}/?ml=${encodeURIComponent(token)}`;
 
+    const sellerRequestScript = `Bonjour, je suis intéressé par votre ${vehicleHint}. Avant de me déplacer, pourriez-vous me transmettre le rapport Histovec complet, le dernier contrôle technique ainsi que les factures d'entretien ? Merci d'avance pour votre retour.`;
+
     const subject = `Ton dossier Scanner Auto : ${vehicleHint}`;
-    const textBody = `Dès que le vendeur t’envoie le rapport Histovec ou le Contrôle Technique, ouvre ton dossier ici : ${magicUrl}`;
+    const textBody = `Véhicule visé : ${vehicleHint}\n\n1. Message prêt à envoyer au vendeur pour obtenir les documents :\n"${sellerRequestScript}"\n\n2. Dès que le vendeur te répond avec le rapport Histovec ou le Contrôle Technique, rouvre ton dossier pré-rempli ici :\n${magicUrl}`;
+
     const htmlBody = `
-      <div style="font-family: Arial, sans-serif; line-height: 1.5; color: #0f172a;">
+      <div style="font-family: Arial, sans-serif; line-height: 1.5; color: #0f172a; max-width: 560px;">
         <h2 style="margin-bottom: 8px;">Scanner Auto — Lien de reprise de dossier</h2>
         <p>Véhicule visé : <strong>${escapeHtml(vehicleHint)}</strong></p>
-        <p>Dès que le vendeur t’envoie le rapport Histovec ou le Contrôle Technique, clique sur le bouton ci-dessous pour rouvrir ton dossier pré-rempli :</p>
+
+        <div style="background: #f1f5f9; border-left: 4px solid #10b981; padding: 12px; border-radius: 6px; margin: 16px 0;">
+          <p style="margin: 0 0 6px 0; font-size: 13px; font-weight: bold; color: #065f46;">
+            1. Message prêt à envoyer au vendeur (copie-colle ce texte) :
+          </p>
+          <p style="margin: 0; font-size: 13px; color: #1e293b;">
+            « ${escapeHtml(sellerRequestScript)} »
+          </p>
+        </div>
+
+        <p><strong>2. Dès que tu reçois le rapport Histovec ou le Contrôle Technique</strong>, clique sur le bouton ci-dessous pour rouvrir ton dossier pré-rempli :</p>
         <p style="margin: 20px 0;">
-          <a href="${escapeHtml(magicUrl)}" style="background: #10b981; color: #020617; padding: 10px 16px; border-radius: 8px; text-decoration: none; font-weight: bold;">
+          <a href="${escapeHtml(magicUrl)}" style="background: #10b981; color: #020617; padding: 11px 18px; border-radius: 8px; text-decoration: none; font-weight: bold; display: inline-block;">
             Ouvrir mon dossier Scanner Auto
           </a>
         </p>

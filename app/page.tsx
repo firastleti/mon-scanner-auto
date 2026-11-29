@@ -14,6 +14,8 @@ import {
 type ReportTab = 'diagnostic' | 'budget' | 'inspection' | 'achat';
 type CheckStatus = 'pending' | 'ok' | 'defect' | 'verify';
 
+const PENDING_STRIPE_STATE_KEY = 'scanner_auto_pending_stripe_state';
+
 const DEMO_SCENARIO: {
   label: string;
   notes: string;
@@ -113,6 +115,8 @@ function slugifyFileName(value: string): string {
 export default function HomePage() {
   const [loadingFile, setLoadingFile] = useState(false);
   const [loadingAi, setLoadingAi] = useState(false);
+  const [loadingCheckout, setLoadingCheckout] = useState(false);
+  const [verifyingCheckout, setVerifyingCheckout] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ProcessedUpload | null>(null);
   const [extraNotes, setExtraNotes] = useState('');
@@ -157,6 +161,67 @@ export default function HomePage() {
     const params = new URLSearchParams(window.location.search);
     setShowDebugJson(local || params.get('debug') === '1');
 
+    // 1. Retour depuis Stripe Checkout
+    const checkoutStatus = params.get('checkout');
+    const sessionId = params.get('session_id');
+    if (checkoutStatus === 'cancelled') {
+      setError('Paiement annulé. Ton analyse reste prête ci-dessous si tu souhaites réessayer.');
+    } else if (checkoutStatus === 'success' && sessionId) {
+      setVerifyingCheckout(true);
+      fetch(`/api/checkout/verify?session_id=${encodeURIComponent(sessionId)}`)
+        .then(async (res) => {
+          const data = await res.json();
+          if (!res.ok) {
+            throw new Error(data.error || 'Impossible de vérifier le paiement Stripe.');
+          }
+          if (data.paid) {
+            try {
+              const savedRaw = window.sessionStorage.getItem(PENDING_STRIPE_STATE_KEY);
+              if (savedRaw) {
+                const saved = JSON.parse(savedRaw) as {
+                  extraction?: VehicleExtraction;
+                  evaluation?: EngineEvaluationResult;
+                  extraNotes?: string;
+                  isDemoMode?: boolean;
+                };
+                if (saved.extraction) {
+                  setExtraction(saved.extraction);
+                  syncManualInputs(saved.extraction);
+                }
+                if (saved.evaluation) {
+                  setEvaluation(saved.evaluation);
+                }
+                if (typeof saved.extraNotes === 'string') {
+                  setExtraNotes(saved.extraNotes);
+                }
+                if (typeof saved.isDemoMode === 'boolean') {
+                  setIsDemoMode(saved.isDemoMode);
+                }
+                window.sessionStorage.removeItem(PENDING_STRIPE_STATE_KEY);
+              }
+            } catch {
+              // Ignore sessionStorage parse errors
+            }
+
+            setIsUnlocked(true);
+            setRestoredAccess(true);
+            setWaiverAccepted(true);
+            setIncludeCerfaBump(Boolean(data.includeCerfaBump));
+            setRestoredBanner('Paiement confirmé ! Ton Pass 30 jours et ton rapport complet sont débloqués.');
+            window.history.replaceState({}, '', '/');
+          } else {
+            setError('Le paiement Stripe n’est pas encore marqué comme réglé.');
+          }
+        })
+        .catch((err) => {
+          setError(err instanceof Error ? err.message : 'Erreur de vérification Stripe.');
+        })
+        .finally(() => {
+          setVerifyingCheckout(false);
+        });
+    }
+
+    // 2. Reprise via Magic Link
     const mlToken = params.get('ml');
     if (mlToken) {
       fetch(`/api/magic-link?token=${encodeURIComponent(mlToken)}`)
@@ -531,6 +596,63 @@ export default function HomePage() {
     }
   }
 
+  async function handleStripeCheckout() {
+    if (!waiverAccepted) {
+      setError(
+        'Merci de cocher la case de renonciation au droit de rétractation (Art. L. 221-28 13°) pour continuer.'
+      );
+      return;
+    }
+
+    setError(null);
+    setLoadingCheckout(true);
+
+    try {
+      // Sauvegarde locale temporaire pour restaurer l'analyse au retour de Stripe
+      if (typeof window !== 'undefined' && extraction && evaluation) {
+        try {
+          window.sessionStorage.setItem(
+            PENDING_STRIPE_STATE_KEY,
+            JSON.stringify({
+              extraction,
+              evaluation,
+              extraNotes,
+              isDemoMode,
+            })
+          );
+        } catch {
+          // Ignore sessionStorage errors
+        }
+      }
+
+      const res = await fetch('/api/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          includeCerfaBump,
+          waiverAccepted,
+          vehicleTitle: fullReport?.vehicleTitle ?? 'Rapport Scanner Auto',
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Impossible de démarrer le paiement Stripe.');
+      }
+
+      if (data.url) {
+        window.location.href = data.url;
+      } else {
+        throw new Error('URL de paiement Stripe manquante.');
+      }
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Erreur lors de la redirection Stripe.';
+      setError(message);
+      setLoadingCheckout(false);
+    }
+  }
+
   function handleLocalTestUnlock() {
     if (!waiverAccepted) {
       setError(
@@ -538,7 +660,6 @@ export default function HomePage() {
       );
       return;
     }
-
     setError(null);
     setIsUnlocked(true);
     setActiveTab('diagnostic');
@@ -731,10 +852,6 @@ export default function HomePage() {
     ? getHingeBadge(evaluation.matchedEngine.hingeStatus)
     : null;
 
-  const unlockButtonLabel = isLocalHost
-    ? `Débloquer le rapport complet (${totalPrice} € — mode test)`
-    : `Débloquer le rapport complet — ${totalPrice} €`;
-
   const isLowRiskHealthy =
     evaluation &&
     !evaluation.incompleteData &&
@@ -772,6 +889,12 @@ export default function HomePage() {
             Exemple Démo 1-clic
           </button>
         </div>
+
+        {verifyingCheckout && (
+          <div className="rounded-xl bg-emerald-950/50 border border-emerald-700/60 p-3 text-xs text-emerald-200">
+            Vérification de votre paiement Stripe en cours...
+          </div>
+        )}
 
         {restoredBanner && (
           <div className="rounded-xl bg-emerald-950/50 border border-emerald-700/60 p-3 text-xs text-emerald-200 print:hidden">
@@ -881,7 +1004,6 @@ export default function HomePage() {
               </div>
             )}
 
-            {/* SCORE + JAUGE DE RISQUE */}
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span
@@ -912,7 +1034,6 @@ export default function HomePage() {
               )}
             </div>
 
-            {/* JAUGE VISUELLE DE CONFIANCE DE L'ANALYSE */}
             {confidenceMeter && (
               <div className="rounded-lg bg-slate-900 border border-slate-800 p-3 space-y-1.5 print:bg-slate-100 print:border-slate-300">
                 <div className="flex items-center justify-between gap-2 text-xs">
@@ -1002,7 +1123,6 @@ export default function HomePage() {
               </form>
             )}
 
-            {/* VUE GRATUITE + PAYWALL (SI NON DÉBLOQUÉ) */}
             {!isUnlocked && fullReport && (
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
@@ -1136,11 +1256,25 @@ export default function HomePage() {
                   <div className="space-y-2">
                     <button
                       type="button"
-                      onClick={handleLocalTestUnlock}
-                      className="w-full rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-2.5 text-sm transition cursor-pointer"
+                      onClick={handleStripeCheckout}
+                      disabled={loadingCheckout}
+                      className="w-full rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-semibold py-2.5 text-sm transition cursor-pointer"
                     >
-                      {unlockButtonLabel}
+                      {loadingCheckout
+                        ? 'Redirection vers Stripe...'
+                        : `Débloquer le rapport complet — ${totalPrice} €`}
                     </button>
+
+                    {isLocalHost && (
+                      <button
+                        type="button"
+                        onClick={handleLocalTestUnlock}
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-300 py-1.5 text-[11px] transition cursor-pointer"
+                      >
+                        Simuler le déblocage en local (sans Stripe)
+                      </button>
+                    )}
+
                     <p className="text-[11px] text-center text-slate-400">
                       Paiement sécurisé Stripe / Apple Pay • Accès instantané • Sans abonnement (aucun renouvellement automatique)
                     </p>
@@ -1149,10 +1283,8 @@ export default function HomePage() {
               </>
             )}
 
-            {/* RAPPORT DÉBLOQUÉ EN 4 ONGLETS CHRONOLOGIQUES */}
             {isUnlocked && fullReport && (
               <div className="rounded-xl bg-slate-900 border border-emerald-600/60 p-4 space-y-4 text-sm print:bg-white print:border-slate-300 print:text-black">
-                {/* EN-TÊTE EMPILÉ EN PLEINE LARGEUR */}
                 <div className="flex flex-col gap-3 border-b border-slate-800 pb-4 print:border-slate-300">
                   <div className="w-full">
                     <p className="text-[11px] uppercase tracking-wider text-emerald-400 font-semibold print:text-black">
@@ -1203,7 +1335,6 @@ export default function HomePage() {
                   </div>
                 </div>
 
-                {/* BARRE DES 4 ONGLETS */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 print:hidden">
                   <button
                     type="button"
@@ -1251,7 +1382,6 @@ export default function HomePage() {
                   </button>
                 </div>
 
-                {/* ONGLET 1 : DIAGNOSTIC & RISQUES */}
                 {activeTab === 'diagnostic' && (
                   <div className="space-y-4">
                     <p className="text-xs text-slate-300 print:text-black">
@@ -1342,7 +1472,6 @@ export default function HomePage() {
                   </div>
                 )}
 
-                {/* ONGLET 2 : BUDGET & NÉGOCIATION */}
                 {activeTab === 'budget' && (
                   <div className="space-y-4">
                     {fullReport.listedPriceEur !== null &&
@@ -1449,7 +1578,6 @@ export default function HomePage() {
                   </div>
                 )}
 
-                {/* ONGLET 3 : INSPECTION TERRAIN (3 ÉTATS + PROGRESSION + NOTES) */}
                 {activeTab === 'inspection' && (
                   <div className="space-y-4">
                     <div className="space-y-1.5">
@@ -1541,7 +1669,6 @@ export default function HomePage() {
                   </div>
                 )}
 
-                {/* ONGLET 4 : ACHAT & PROTECTION */}
                 {activeTab === 'achat' && (
                   <div className="space-y-4">
                     {includeCerfaBump ? (
@@ -1629,7 +1756,6 @@ export default function HomePage() {
           </div>
         )}
 
-        {/* CHASSEUR DE CT : UNIQUEMENT APRÈS UNE ANALYSE ET SI LE PASS N'EST PAS ACTIF */}
         {evaluation && !isPassActive && (
           <form
             onSubmit={handleGenerateMagicLink}
@@ -1640,7 +1766,7 @@ export default function HomePage() {
                 Chasseur de CT — Revenir quand le vendeur répond
               </p>
               <p className="text-xs text-slate-400 mt-0.5">
-                Pas encore le rapport Histovec ou le contrôle technique ? Recevez un lien par email pour relancer l’analyse dès que le vendeur vous les envoie.
+                Pas encore le rapport Histovec ou le contrôle technique ? Recevez un lien par email (avec un message vendeur prêt à copier) pour relancer l’analyse dès réception.
               </p>
               <p className="text-[11px] text-slate-500 mt-1">
                 🔒 Votre adresse e-mail et le rappel du véhicule servent uniquement à vous envoyer le lien de reprise et ne sont pas utilisés à d’autres fins.
@@ -1727,7 +1853,6 @@ export default function HomePage() {
         </footer>
       </div>
 
-      {/* BARRE STICKY MOBILE SI NON DÉBLOQUÉ */}
       {evaluation && !isUnlocked && fullReport && (
         <div className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-slate-950/95 border-t border-slate-800 px-4 py-2.5 flex items-center justify-between gap-3 print:hidden">
           <div className="min-w-0">
@@ -1743,7 +1868,6 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* BARRE D'ACTIONS FLOTTANTE QUAND LE RAPPORT EST DÉBLOQUÉ */}
       {evaluation && isUnlocked && fullReport && (
         <div className="fixed bottom-0 inset-x-0 z-30 bg-slate-950/95 backdrop-blur border-t border-slate-800 px-4 py-2.5 print:hidden">
           <div className="max-w-2xl mx-auto flex items-center justify-between gap-3">
@@ -1752,7 +1876,10 @@ export default function HomePage() {
                 {fullReport.vehicleTitle}
               </p>
               <p className="text-[11px] text-slate-400">
-                Score : <strong>{evaluation.incompleteData ? 'À compléter' : `${evaluation.scoreRisque}/100`}</strong>
+                Score :{' '}
+                <strong>
+                  {evaluation.incompleteData ? 'À compléter' : `${evaluation.scoreRisque}/100`}
+                </strong>
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
