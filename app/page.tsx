@@ -21,10 +21,12 @@ const IS_DEV = process.env.NODE_ENV === 'development';
 const DEMO_SCENARIO: {
   label: string;
   notes: string;
+  priceEur: string;
   mockExtraction: VehicleExtraction;
 } = {
   label: 'Exemple : Peugeot 208 1.2 PureTech (06/2019 — 88 000 km — 8 900 €)',
   notes: 'Peugeot 208 1.2 PureTech 06/2019, 88 000 km, 8 900 €, courroie à prévoir.',
+  priceEur: '8900',
   mockExtraction: {
     marque: 'Peugeot',
     modele: '208',
@@ -122,6 +124,7 @@ export default function HomePage() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ProcessedUpload | null>(null);
   const [extraNotes, setExtraNotes] = useState('');
+  const [listedPriceInput, setListedPriceInput] = useState('');
   const [extraction, setExtraction] = useState<VehicleExtraction | null>(null);
   const [evaluation, setEvaluation] = useState<EngineEvaluationResult | null>(null);
   const [isDemoMode, setIsDemoMode] = useState(false);
@@ -144,6 +147,7 @@ export default function HomePage() {
   const [messageTone, setMessageTone] = useState<SellerMessageTone>('courtois');
   const [checklistStates, setChecklistStates] = useState<Record<number, CheckStatus>>({});
   const [fieldNote, setFieldNote] = useState('');
+  const [noteSaved, setNoteSaved] = useState(false);
   const [copiedKey, setCopiedKey] = useState<'seller' | 'rar' | 'magic' | 'attestation' | null>(null);
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
 
@@ -183,6 +187,7 @@ export default function HomePage() {
                   extraction?: VehicleExtraction;
                   evaluation?: EngineEvaluationResult;
                   extraNotes?: string;
+                  listedPriceInput?: string;
                   isDemoMode?: boolean;
                 };
                 if (saved.extraction) {
@@ -194,6 +199,9 @@ export default function HomePage() {
                 }
                 if (typeof saved.extraNotes === 'string') {
                   setExtraNotes(saved.extraNotes);
+                }
+                if (typeof saved.listedPriceInput === 'string') {
+                  setListedPriceInput(saved.listedPriceInput);
                 }
                 if (typeof saved.isDemoMode === 'boolean') {
                   setIsDemoMode(saved.isDemoMode);
@@ -257,6 +265,11 @@ export default function HomePage() {
     }
   }, []);
 
+  const parsedManualPrice = useMemo(() => {
+    const cleaned = Number(listedPriceInput.replace(/[^\d]/g, ''));
+    return !Number.isNaN(cleaned) && cleaned >= 500 && cleaned <= 250000 ? cleaned : null;
+  }, [listedPriceInput]);
+
   const totalPrice = useMemo(() => {
     const base = 19.9;
     const bump = includeCerfaBump ? 9.9 : 0;
@@ -265,8 +278,8 @@ export default function HomePage() {
 
   const fullReport: FullVehicleReport | null = useMemo(() => {
     if (!extraction || !evaluation) return null;
-    return buildFullReport(extraction, evaluation, extraNotes);
-  }, [extraction, evaluation, extraNotes]);
+    return buildFullReport(extraction, evaluation, extraNotes, parsedManualPrice);
+  }, [extraction, evaluation, extraNotes, parsedManualPrice]);
 
   useEffect(() => {
     if (!fullReport) return;
@@ -323,6 +336,8 @@ export default function HomePage() {
   function handleFieldNoteChange(value: string) {
     setFieldNote(value);
     saveVisitState(checklistStates, value);
+    setNoteSaved(true);
+    setTimeout(() => setNoteSaved(false), 1800);
   }
 
   const checklistSummary = useMemo(() => {
@@ -369,6 +384,21 @@ export default function HomePage() {
     };
   }, [fullReport, checklistStates]);
 
+  const effectiveScoreRisque = useMemo(() => {
+    if (!evaluation || evaluation.incompleteData) return 0;
+    return Math.min(100, evaluation.scoreRisque + checklistSummary.defectCount * 10);
+  }, [evaluation, checklistSummary.defectCount]);
+
+  const effectiveVerdict = useMemo((): EngineEvaluationResult['verdict'] => {
+    if (!evaluation) return 'FAVORABLE';
+    if (evaluation.incompleteData) return 'DONNEES_INCOMPLETES';
+    if (effectiveScoreRisque >= 60) return 'RISQUE_ELEVE';
+    if (effectiveScoreRisque >= 30 || evaluation.alerts.length > 0 || checklistSummary.defectCount > 0) {
+      return 'VIGILANCE';
+    }
+    return 'FAVORABLE';
+  }, [evaluation, effectiveScoreRisque, checklistSummary.defectCount]);
+
   const confidenceMeter = useMemo(() => {
     if (!evaluation) return null;
     if (evaluation.incompleteData) {
@@ -385,19 +415,39 @@ export default function HomePage() {
         barClass: 'bg-indigo-400',
       };
     }
-    if (!result) {
+
+    const hasOfficialDocData = Boolean(
+      result?.kind === 'pdf' ||
+        extraction?.vin ||
+        extraction?.cnit ||
+        extraction?.norme_euro ||
+        (extraction?.releves_kilometrage && extraction.releves_kilometrage.length > 0) ||
+        (extraction?.defauts_utac && extraction.defauts_utac.length > 0)
+    );
+
+    if (hasOfficialDocData) {
       return {
-        percent: 35,
-        label: 'Confiance : 35 % — Texte seul (ajoutez CT + Histovec pour atteindre 90 %+)',
+        percent: 85,
+        label: 'Confiance : 85 % — Document officiel analysé (croisez avec Histovec & factures)',
+        barClass: 'bg-emerald-400',
+      };
+    }
+
+    if (result?.kind === 'image') {
+      return {
+        percent: 40,
+        label:
+          'Confiance : 40 % — Photo analysée sans document officiel (ajoutez CT ou Histovec pour atteindre 85 %+)',
         barClass: 'bg-amber-400',
       };
     }
+
     return {
-      percent: 85,
-      label: 'Confiance : 85 % — Document analysé (croisez avec Histovec & factures)',
-      barClass: 'bg-emerald-400',
+      percent: 35,
+      label: 'Confiance : 35 % — Texte seul (ajoutez CT + Histovec pour atteindre 85 %+)',
+      barClass: 'bg-amber-400',
     };
-  }, [evaluation, isDemoMode, result]);
+  }, [evaluation, extraction, isDemoMode, result]);
 
   const targetPriceRange = useMemo(() => {
     if (!fullReport || fullReport.listedPriceEur === null) return null;
@@ -450,7 +500,7 @@ export default function HomePage() {
 
     if (items.length === 0) {
       items.push(
-        `Document ${result.fileName} pris en compte : vérifiez que le rapport Histovec complet et le contrôle technique sont joints pour croiser l’historique et le kilométrage.`
+        `Fichier importé (${result.kind === 'pdf' ? 'PDF' : 'Image'}) : aucune donnée officielle de CT ou Histovec détectée. Ajoutez le contrôle technique ou l’Histovec pour croiser l’historique.`
       );
     }
 
@@ -598,6 +648,7 @@ export default function HomePage() {
     setResult(null);
     setIsDemoMode(true);
     setExtraNotes(DEMO_SCENARIO.notes);
+    setListedPriceInput(DEMO_SCENARIO.priceEur);
     setLoadingAi(true);
 
     try {
@@ -670,6 +721,7 @@ export default function HomePage() {
               extraction,
               evaluation,
               extraNotes,
+              listedPriceInput,
               isDemoMode,
             })
           );
@@ -730,8 +782,8 @@ export default function HomePage() {
   async function handleShareReport() {
     if (!fullReport || !evaluation || typeof window === 'undefined') return;
     const summaryShare = `${fullReport.vehicleTitle} — Verdict : ${formatVerdictLabel(
-      evaluation.verdict
-    )} (${evaluation.scoreRisque}/100). ${fullReport.executiveSummary}`;
+      effectiveVerdict
+    )} (${effectiveScoreRisque}/100). ${fullReport.executiveSummary}`;
 
     if (navigator.share) {
       try {
@@ -807,8 +859,8 @@ export default function HomePage() {
 
     addParagraph(fullReport.vehicleTitle, 11, true);
     addParagraph(
-      `Verdict : ${formatVerdictLabel(evaluation.verdict)} | Score de risque : ${
-        evaluation.incompleteData ? 'À compléter' : `${evaluation.scoreRisque} / 100`
+      `Verdict : ${formatVerdictLabel(effectiveVerdict)} | Score de risque : ${
+        evaluation.incompleteData ? 'À compléter' : `${effectiveScoreRisque} / 100`
       } | Vignette : ${evaluation.critAir.vignette}`,
       9.5,
       true
@@ -902,18 +954,18 @@ export default function HomePage() {
   }
 
   const verdictBadgeClass =
-    evaluation?.verdict === 'RISQUE_ELEVE'
+    effectiveVerdict === 'RISQUE_ELEVE'
       ? 'bg-red-950 text-red-300 border-red-700'
-      : evaluation?.verdict === 'VIGILANCE'
+      : effectiveVerdict === 'VIGILANCE'
         ? 'bg-amber-950 text-amber-300 border-amber-700'
-        : evaluation?.verdict === 'DONNEES_INCOMPLETES'
+        : effectiveVerdict === 'DONNEES_INCOMPLETES'
           ? 'bg-slate-800 text-slate-300 border-slate-600'
           : 'bg-emerald-950 text-emerald-300 border-emerald-700';
 
   const gaugeBarClass =
-    evaluation?.verdict === 'RISQUE_ELEVE'
+    effectiveVerdict === 'RISQUE_ELEVE'
       ? 'bg-red-500'
-      : evaluation?.verdict === 'VIGILANCE'
+      : effectiveVerdict === 'VIGILANCE'
         ? 'bg-amber-400'
         : 'bg-emerald-500';
 
@@ -924,8 +976,8 @@ export default function HomePage() {
   const isLowRiskHealthy =
     evaluation &&
     !evaluation.incompleteData &&
-    evaluation.verdict === 'FAVORABLE' &&
-    evaluation.scoreRisque < 30;
+    effectiveVerdict === 'FAVORABLE' &&
+    effectiveScoreRisque < 30;
 
   const roiAnchorText = !fullReport
     ? ''
@@ -989,35 +1041,52 @@ export default function HomePage() {
           />
         </label>
 
-        <div className="space-y-1.5 print:hidden">
-          <div className="flex items-center justify-between gap-2">
-            <label className="block text-xs text-slate-400">
-              Copiez-collez le texte de l’annonce ou vos notes (optionnel)
-            </label>
-            <button
-              type="button"
-              onClick={() => setShowLbcGuide((prev) => !prev)}
-              className="text-[11px] text-emerald-400 hover:underline cursor-pointer shrink-0"
-            >
-              {showLbcGuide ? 'Masquer l’aide' : 'Comment importer depuis Leboncoin ?'}
-            </button>
+        <div className="space-y-3 print:hidden">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="block text-xs text-slate-400">
+                Copiez-collez le texte de l’annonce ou vos notes (optionnel)
+              </label>
+              <button
+                type="button"
+                onClick={() => setShowLbcGuide((prev) => !prev)}
+                className="text-[11px] text-emerald-400 hover:underline cursor-pointer shrink-0"
+              >
+                {showLbcGuide ? 'Masquer l’aide' : 'Comment importer depuis Leboncoin ?'}
+              </button>
+            </div>
+
+            {showLbcGuide && (
+              <div className="rounded-lg bg-slate-950 border border-slate-800 p-3 text-xs text-slate-300 space-y-1">
+                <p className="font-semibold text-emerald-300">2 façons rapides sur mobile :</p>
+                <p>1. <strong>Capture d’écran :</strong> prenez une capture de l’annonce ou du CT et importez l’image ci-dessus.</p>
+                <p>2. <strong>Copier-coller :</strong> copiez les critères + la description libre du vendeur, et indiquez le prix ci-dessous si besoin.</p>
+              </div>
+            )}
+
+            <textarea
+              rows={3}
+              value={extraNotes}
+              onChange={(e) => setExtraNotes(e.target.value)}
+              placeholder="Ex. Peugeot 208 1.2 PureTech 06/2019, 88 000 km, 8 900 €, courroie à prévoir..."
+              className="w-full rounded-xl bg-slate-950 border border-slate-800 p-3 text-sm text-slate-100 focus:outline-none focus:border-emerald-400"
+            />
           </div>
 
-          {showLbcGuide && (
-            <div className="rounded-lg bg-slate-950 border border-slate-800 p-3 text-xs text-slate-300 space-y-1">
-              <p className="font-semibold text-emerald-300">2 façons rapides sur mobile :</p>
-              <p>1. <strong>Capture d’écran :</strong> prenez une capture de l’annonce ou du CT et importez l’image ci-dessus.</p>
-              <p>2. <strong>Copier-coller :</strong> sélectionnez le titre, le prix, le kilométrage et la description de l’annonce, puis collez ici.</p>
-            </div>
-          )}
-
-          <textarea
-            rows={3}
-            value={extraNotes}
-            onChange={(e) => setExtraNotes(e.target.value)}
-            placeholder="Ex. Peugeot 208 1.2 PureTech 06/2019, 88 000 km, 8 900 €, courroie à prévoir..."
-            className="w-full rounded-xl bg-slate-950 border border-slate-800 p-3 text-sm text-slate-100 focus:outline-none focus:border-emerald-400"
-          />
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+            <label className="text-xs text-slate-400 shrink-0">
+              Prix affiché de l’annonce (optionnel) :
+            </label>
+            <input
+              type="number"
+              min={500}
+              max={250000}
+              value={listedPriceInput}
+              onChange={(e) => setListedPriceInput(e.target.value)}
+              placeholder="Ex. 8900 €"
+              className="w-full sm:w-44 rounded-lg bg-slate-950 border border-slate-800 px-3 py-1.5 text-sm text-slate-100 focus:outline-none focus:border-emerald-400"
+            />
+          </div>
         </div>
 
         <button
@@ -1065,6 +1134,7 @@ export default function HomePage() {
                   onClick={() => {
                     resetAnalysisStates();
                     setExtraNotes('');
+                    setListedPriceInput('');
                   }}
                   className="underline hover:text-white ml-2 shrink-0 cursor-pointer"
                 >
@@ -1078,7 +1148,7 @@ export default function HomePage() {
                 <span
                   className={`px-3 py-1 rounded-full border text-xs font-bold ${verdictBadgeClass}`}
                 >
-                  {formatVerdictLabel(evaluation.verdict)}
+                  {formatVerdictLabel(effectiveVerdict)}
                 </span>
                 <span className="text-sm font-mono text-slate-300 whitespace-nowrap print:text-black">
                   {evaluation.incompleteData ? (
@@ -1087,7 +1157,12 @@ export default function HomePage() {
                     </>
                   ) : (
                     <>
-                      Score de risque : <strong>{evaluation.scoreRisque} / 100</strong>
+                      Score de risque : <strong>{effectiveScoreRisque} / 100</strong>
+                      {checklistSummary.defectCount > 0 && (
+                        <span className="text-xs text-red-300 ml-1">
+                          (+{checklistSummary.defectCount * 10} terrain)
+                        </span>
+                      )}
                     </>
                   )}
                 </span>
@@ -1098,7 +1173,7 @@ export default function HomePage() {
                   <div className="w-full h-2.5 rounded-full bg-slate-800 overflow-hidden print:bg-slate-200">
                     <div
                       className={`h-full transition-all duration-300 ${gaugeBarClass}`}
-                      style={{ width: `${evaluation.scoreRisque}%` }}
+                      style={{ width: `${effectiveScoreRisque}%` }}
                     />
                   </div>
                   <p className="text-[11px] text-slate-500 flex justify-between print:text-slate-600">
@@ -1401,6 +1476,7 @@ export default function HomePage() {
                       onClick={() => {
                         setResult(null);
                         setExtraNotes('');
+                        setListedPriceInput('');
                         resetAnalysisStates();
                       }}
                       className="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 cursor-pointer"
@@ -1522,7 +1598,7 @@ export default function HomePage() {
                     {documentCrossChecks.length > 0 && (
                       <div className="rounded-lg bg-slate-950 p-3 border border-slate-800 text-xs space-y-1.5 print:bg-slate-100 print:border-slate-300">
                         <p className="font-semibold text-emerald-300 print:text-black">
-                          Contrôles & recoupements sur le document analysé
+                          Contrôles & recoupements sur le fichier importé
                         </p>
                         <ul className="list-disc list-inside text-slate-200 space-y-1 print:text-black">
                           {documentCrossChecks.map((item, idx) => (
@@ -1549,7 +1625,6 @@ export default function HomePage() {
 
                 {activeTab === 'budget' && (
                   <div className="space-y-4">
-                    {/* SÉLECTEUR PARTICULIER VS PROFESSIONNEL */}
                     <div className="rounded-lg bg-slate-950 p-3 border border-slate-800 space-y-2 print:bg-slate-100 print:border-slate-300">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <p className="text-xs font-semibold text-slate-200 print:text-black">
@@ -1587,7 +1662,25 @@ export default function HomePage() {
                       </p>
                     </div>
 
-                    {fullReport.listedPriceEur !== null &&
+                    {fullReport.listedPriceEur === null ? (
+                      <div className="rounded-lg bg-slate-950 p-3 border border-amber-700/40 space-y-2 print:hidden">
+                        <p className="text-xs font-semibold text-amber-300">
+                          Prix de l’annonce non détecté
+                        </p>
+                        <p className="text-[11px] text-slate-300">
+                          Saisissez le prix affiché pour calculer automatiquement le coût réel estimé, le prix cible recommandé et activer le simulateur de négociation :
+                        </p>
+                        <input
+                          type="number"
+                          min={500}
+                          max={250000}
+                          value={listedPriceInput}
+                          onChange={(e) => setListedPriceInput(e.target.value)}
+                          placeholder="Ex. 6500 €"
+                          className="w-full sm:w-48 rounded-lg bg-slate-900 border border-slate-700 px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-400"
+                        />
+                      </div>
+                    ) : (
                       fullReport.truePurchaseCostIndep !== null &&
                       fullReport.truePurchaseCostDealer !== null &&
                       targetPriceRange && (
@@ -1620,7 +1713,6 @@ export default function HomePage() {
                             </div>
                           </div>
 
-                          {/* SIMULATEUR DE NÉGOCIATION INTERACTIF */}
                           <div className="rounded-lg bg-slate-950 p-3 border border-slate-800 space-y-2 print:hidden">
                             <div className="flex items-center justify-between text-xs">
                               <span className="font-semibold text-emerald-300">
@@ -1659,7 +1751,8 @@ export default function HomePage() {
                             </div>
                           </div>
                         </>
-                      )}
+                      )
+                    )}
 
                     <div className="rounded-lg bg-slate-950 p-3 border border-slate-800 space-y-1 print:bg-slate-100 print:border-slate-300">
                       <p className="text-xs font-semibold text-emerald-400 print:text-black">
@@ -1668,9 +1761,11 @@ export default function HomePage() {
                       <p className="text-xs text-slate-200 print:text-black">
                         {fullReport.negotiationAdvice.argumentSummary}
                       </p>
-                      <p className="text-[11px] text-slate-400 print:text-slate-700">
-                        {fullReport.negotiationAdvice.repairScopeDetail}
-                      </p>
+                      {fullReport.negotiationAdvice.repairScopeDetail && (
+                        <p className="text-[11px] text-slate-400 print:text-slate-700">
+                          {fullReport.negotiationAdvice.repairScopeDetail}
+                        </p>
+                      )}
                     </div>
 
                     <div className="space-y-2">
@@ -1771,7 +1866,7 @@ export default function HomePage() {
                             <p
                               className={
                                 status === 'ok'
-                                  ? 'text-slate-400 line-through print:text-black'
+                                  ? 'text-slate-300 line-through decoration-emerald-500/70 print:text-black'
                                   : 'text-slate-200 print:text-black'
                               }
                             >
@@ -1818,9 +1913,16 @@ export default function HomePage() {
                     </ul>
 
                     <div className="space-y-1.5">
-                      <label className="block text-xs font-semibold text-slate-200 print:text-black">
-                        Note rapide de visite (sauvegardée automatiquement sur ce téléphone)
-                      </label>
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="block text-xs font-semibold text-slate-200 print:text-black">
+                          Note rapide de visite (incluse dans le PDF)
+                        </label>
+                        {noteSaved && (
+                          <span className="text-[11px] text-emerald-400 font-medium print:hidden">
+                            Enregistré ✓
+                          </span>
+                        )}
+                      </div>
                       <textarea
                         rows={3}
                         value={fieldNote}
@@ -2079,7 +2181,7 @@ export default function HomePage() {
               <p className="text-[11px] text-slate-400">
                 Score :{' '}
                 <strong>
-                  {evaluation.incompleteData ? 'À compléter' : `${evaluation.scoreRisque}/100`}
+                  {evaluation.incompleteData ? 'À compléter' : `${effectiveScoreRisque}/100`}
                 </strong>
               </p>
             </div>
@@ -2096,6 +2198,7 @@ export default function HomePage() {
                 onClick={() => {
                   setResult(null);
                   setExtraNotes('');
+                  setListedPriceInput('');
                   resetAnalysisStates();
                 }}
                 className="rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 font-semibold px-3 py-1.5 text-xs transition cursor-pointer"

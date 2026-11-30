@@ -49,7 +49,8 @@ function extractPriceFromText(rawText?: string): number | null {
 export function buildFullReport(
   extraction: VehicleExtraction,
   evaluation: EngineEvaluationResult,
-  sourceNotes?: string
+  sourceNotes?: string,
+  manualPriceEur?: number | null
 ): FullVehicleReport {
   const marque = extraction.marque ?? 'Véhicule';
   const modele = extraction.modele ?? '';
@@ -67,7 +68,11 @@ export function buildFullReport(
   const vehicleTitle = `${marque} ${modele} — ${motor} (${mec}, ${kmText})`.trim();
   const shortVehicleLabel = `${marque} ${modele} (${mec}, ${kmText})`.trim();
 
-  const listedPriceEur = extractPriceFromText(sourceNotes);
+  const listedPriceEur =
+    typeof manualPriceEur === 'number' && manualPriceEur > 0
+      ? manualPriceEur
+      : extractPriceFromText(sourceNotes);
+
   const suggestedDiscountIndep = evaluation.estimatedRepairCost.independant;
   const suggestedDiscountDealer = evaluation.estimatedRepairCost.concession;
 
@@ -82,7 +87,9 @@ export function buildFullReport(
       : evaluation.verdict === 'RISQUE_ELEVE'
         ? `Dossier à fort niveau de vigilance (score ${evaluation.scoreRisque}/100). Des éléments techniques ou documentaires nécessitent une vérification stricte des preuves d’entretien et une marge de négociation avant tout engagement.`
         : evaluation.verdict === 'VIGILANCE'
-          ? `Dossier nécessitant de la vigilance (score ${evaluation.scoreRisque}/100). Le véhicule présente des points à contrôler ou à chiffrer avant achat, particulièrement sur la remise à niveau estimée.`
+          ? suggestedDiscountIndep > 0
+            ? `Dossier nécessitant de la vigilance (score ${evaluation.scoreRisque}/100). Le véhicule présente des points à contrôler ou à chiffrer avant achat, particulièrement sur la remise à niveau estimée.`
+            : `Dossier nécessitant de la vigilance (score ${evaluation.scoreRisque}/100). Vérifiez attentivement les points d’attention administratifs, l’historique d’entretien et l’état général lors de la visite.`
           : `Dossier globalement favorable (score ${evaluation.scoreRisque}/100) sur les éléments analysés, sous réserve de vérifier les documents officiels et l’historique d’entretien.`;
 
   const repairScopeDetail =
@@ -92,7 +99,7 @@ export function buildFullReport(
         )} € ; concession : ${suggestedDiscountDealer.toLocaleString(
           'fr-FR'
         )} €). En cas d’encrassement avancé ou de casse moteur/turbo, les frais réels peuvent être nettement supérieurs.`
-      : `Aucun poste de réparation majeur chiffré automatiquement à ce stade ; basez votre offre sur l’essai routier, l’état des consommables et l’historique des factures.`;
+      : '';
 
   const argumentSummary =
     suggestedDiscountIndep > 0
@@ -101,12 +108,13 @@ export function buildFullReport(
         )} € (indépendant) et ${suggestedDiscountDealer.toLocaleString(
           'fr-FR'
         )} € (concession) pour couvrir les travaux préventifs à venir et sécuriser votre budget.`
-      : `Aucun poste de réparation majeur chiffré automatiquement à ce stade ; base négociation sur l’état réel constaté lors de l’essai et l’historique des factures.`;
+      : `Aucun poste de réparation majeur chiffré automatiquement à ce stade ; basez votre négociation sur l’état réel constaté lors de l’essai, l’usure des consommables (pneus, freins) et l’historique des factures.`;
 
   const inspectionChecklist: string[] = [
     'Vérifier la concordance stricte entre le VIN / numéro de série sur le pare-brise ou châssis, la carte grise et le rapport Histovec.',
     'Exiger l’intégralité des factures d’entretien datées et kilométrées (pièces et main-d’œuvre) ainsi que les procès-verbaux de contrôle technique.',
     'À froid (moteur non démarré avant votre arrivée), tirer la jauge pour contrôler le niveau et l’aspect de l’huile, et écouter le démarrage sans fumée ni claquement.',
+    'Contrôler l’état des pneus (usure régulière), des disques/plaquettes de frein, de la carrosserie (alignement, corrosion) et tester climatisation, vitres et équipements électriques.',
     'Lors de l’essai routier : tester le freinage en ligne droite, l’absence de vibrations au volant, le passage des rapports et l’absence de voyant moteur/antipollution.',
   ];
 
@@ -180,13 +188,18 @@ export function buildFullReport(
     'En cas de chèque de banque : vérifier l’authenticité en appelant le numéro officiel de l’agence (trouvé par vous-même, jamais celui inscrit sur le chèque) aux heures d’ouverture.',
   ];
 
+  const attestationPriceText =
+    listedPriceEur !== null
+      ? `${listedPriceEur.toLocaleString('fr-FR')} €`
+      : '[Prix convenu en €]';
+
+  const attestationVinText = extraction.vin ? extraction.vin : '[Numéro VIN]';
+
   const sellerTransparencyAttestation = `ATTESTATION DE TRANSPARENCE — VENTE DE VÉHICULE D’OCCASION
 
 Véhicule : ${vehicleTitle}
-Immatriculation : [Numéro d’immatriculation] — VIN : [${extraction.vin ?? 'Numéro VIN'}]
-Date de la vente : [Date] — Prix convenu : [${
-    listedPriceEur !== null ? `${listedPriceEur.toLocaleString('fr-FR')} €` : 'Prix en €'
-  }]
+Immatriculation : [Numéro d’immatriculation] — VIN : ${attestationVinText}
+Date de la vente : [Date] — Prix convenu : ${attestationPriceText}
 
 Je soussigné(e) [Prénom Nom du vendeur], vendeur du véhicule désigné ci-dessus, déclare sur l’honneur :
 1. Que le kilométrage affiché au compteur (${kmText}) est sincère à ma connaissance.
@@ -195,13 +208,15 @@ Je soussigné(e) [Prénom Nom du vendeur], vendeur du véhicule désigné ci-des
 4. Défauts connus et portés à la connaissance de l’acheteur ce jour : [Lister ou indiquer « Aucun défaut connu à ce jour »].
 
 Fait en deux exemplaires à [Ville], le [Date].
-Signature du vendeur : ____________________   Signature de l’acheteur : ____________________`;
+
+Signature du vendeur : __________________________
+Signature de l’acheteur : ________________________`;
 
   const registeredMailTemplate = `Objet : Réclamation relative à l’achat du véhicule ${vehicleTitle} — Lettre recommandée avec avis de réception
 
 Madame, Monsieur [Nom du vendeur],
 
-En date du [Date d’achat], je me suis porté(e) acquéreur auprès de vous du véhicule ${vehicleTitle} (immatriculé [Numéro d’immatriculation] / VIN : [VIN le cas échéant]), au prix de [Prix d’achat] €.
+En date du [Date d’achat], je me suis porté(e) acquéreur auprès de vous du véhicule ${vehicleTitle} (immatriculé [Numéro d’immatriculation] / VIN : ${attestationVinText}), au prix de ${attestationPriceText}.
 
 À la suite de l’achat / des contrôles effectués, j’ai constaté la situation suivante : [Décrire précisément le problème constaté, les symptômes, la date d’apparition et le kilométrage actuel].
 

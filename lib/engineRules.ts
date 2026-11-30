@@ -218,6 +218,13 @@ function isHybridText(text: string): boolean {
   return /\b(hybrid|mhev|phev|hybride|e-dcs6|136)\b/i.test(text);
 }
 
+function hasTurboOrFap(extraction: VehicleExtraction): boolean {
+  const txt = `${extraction.motorisation_texte ?? ''} ${extraction.modele ?? ''}`.toLowerCase();
+  return /diesel|hdi|bluehdi|tdi|dci|cdti|jtd|multijet|d-4d|skyactiv-d|turbo|\btsi\b|\btfsi\b|\btce\b|puretech|\bthp\b|ecoboost|gpf|\bfap\b/i.test(
+    txt
+  );
+}
+
 function parseReadingDateToTimestamp(rawDate: string | null): number | null {
   if (!rawDate) return null;
   const trimmed = rawDate.trim();
@@ -392,6 +399,10 @@ export function evaluateMileageConsistency(
   }
 
   if (km >= 160000 || observedAnnualKm >= 28000) {
+    const wearParts = hasTurboOrFap(extraction)
+      ? 'embrayage, amortisseurs, freins, turbo/FAP'
+      : 'embrayage, amortisseurs, freins, distribution';
+
     return {
       status: 'high_mileage',
       expectedAnnualKm,
@@ -400,7 +411,7 @@ export function evaluateMileageConsistency(
         'fr-FR'
       )} km, ~${observedAnnualKm.toLocaleString(
         'fr-FR'
-      )} km/an) : anticiper l’usure des pièces d’usure (embrayage, amortisseurs, freins, turbo/FAP).`,
+      )} km/an) : anticiper l’usure des pièces d’usure (${wearParts}).`,
     };
   }
 
@@ -561,16 +572,16 @@ function detectListingRedFlags(rawNotes?: string): {
   }
 
   if (
-    /vendu\s*en\s*l['’]état|vendue?\s*en\s*l['’]etat|pour\s*pi[eè]ces|sans\s*ct\b|sans\s*contr[oô]le\s*technique/i.test(
+    /contr[oô]le\s*technique\s*(valide)?\s*[:\-]?\s*non\b|ct\s*(valide)?\s*[:\-]?\s*non\b|vendu\s*en\s*l['’]état|vendue?\s*en\s*l['’]etat|pour\s*pi[eè]ces|sans\s*ct\b|sans\s*contr[oô]le\s*technique/i.test(
       rawNotes
     )
   ) {
-    scorePenalty += 20;
+    scorePenalty += 22;
     alerts.push(
-      'Red flag juridique (annonce) : mention « vendu en l’état », « sans CT » ou « pour pièces » — un CT de moins de 6 mois est obligatoire pour immatriculer un véhicule de plus de 4 ans.'
+      'Red flag juridique (annonce) : contrôle technique non valide ou vente « en l’état / sans CT » — un CT de moins de 6 mois est obligatoire pour immatriculer un véhicule de plus de 4 ans.'
     );
     questions.push(
-      'Un contrôle technique de moins de 6 mois sera-t-il bien fourni pour la vente ?'
+      'Un contrôle technique de moins de 6 mois sera-t-il bien passé avant la vente ?'
     );
   }
 
@@ -643,13 +654,11 @@ export function evaluateVehicle(
   const mileageCheck = evaluateMileageConsistency(extraction);
   if (mileageCheck.status === 'suspicious_low') {
     rawScore += 16;
-    if (mileageCheck.note) alerts.push(mileageCheck.note);
     sellerQuestions.push(
       'Le kilométrage est faible par rapport à l’année du véhicule : pouvez-vous fournir l’historique complet des contrôles techniques et factures ?'
     );
   } else if (mileageCheck.status === 'high_mileage') {
     rawScore += 10;
-    if (mileageCheck.note) alerts.push(mileageCheck.note);
   }
 
   const readings = Array.isArray(extraction.releves_kilometrage)
