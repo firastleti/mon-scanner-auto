@@ -13,6 +13,7 @@ import {
 
 type ReportTab = 'diagnostic' | 'budget' | 'inspection' | 'achat';
 type CheckStatus = 'pending' | 'ok' | 'defect' | 'verify';
+type SellerProfile = 'particulier' | 'pro';
 
 const PENDING_STRIPE_STATE_KEY = 'scanner_auto_pending_stripe_state';
 const IS_DEV = process.env.NODE_ENV === 'development';
@@ -137,6 +138,8 @@ export default function HomePage() {
   const [isUnlocked, setIsUnlocked] = useState(false);
   const [restoredAccess, setRestoredAccess] = useState(false);
   const [activeTab, setActiveTab] = useState<ReportTab>('diagnostic');
+  const [sellerProfile, setSellerProfile] = useState<SellerProfile>('particulier');
+  const [simulatedDiscount, setSimulatedDiscount] = useState(0);
   const [expandLetter, setExpandLetter] = useState(false);
   const [messageTone, setMessageTone] = useState<SellerMessageTone>('courtois');
   const [checklistStates, setChecklistStates] = useState<Record<number, CheckStatus>>({});
@@ -264,6 +267,11 @@ export default function HomePage() {
     if (!extraction || !evaluation) return null;
     return buildFullReport(extraction, evaluation, extraNotes);
   }, [extraction, evaluation, extraNotes]);
+
+  useEffect(() => {
+    if (!fullReport) return;
+    setSimulatedDiscount(fullReport.negotiationAdvice.suggestedDiscountIndep);
+  }, [fullReport]);
 
   const visitStorageKey = useMemo(() => {
     if (!fullReport) return null;
@@ -402,6 +410,14 @@ export default function HomePage() {
       fullReport.listedPriceEur - fullReport.negotiationAdvice.suggestedDiscountIndep
     );
     return { low, high };
+  }, [fullReport]);
+
+  const maxSimulatedDiscount = useMemo(() => {
+    if (!fullReport || fullReport.listedPriceEur === null) return 2500;
+    return Math.min(
+      Math.max(2500, Math.round(fullReport.negotiationAdvice.suggestedDiscountDealer * 1.5)),
+      Math.max(500, fullReport.listedPriceEur - 500)
+    );
   }, [fullReport]);
 
   const documentCrossChecks = useMemo(() => {
@@ -1078,11 +1094,17 @@ export default function HomePage() {
               </div>
 
               {!evaluation.incompleteData && (
-                <div className="w-full h-2.5 rounded-full bg-slate-800 overflow-hidden print:bg-slate-200">
-                  <div
-                    className={`h-full transition-all duration-300 ${gaugeBarClass}`}
-                    style={{ width: `${evaluation.scoreRisque}%` }}
-                  />
+                <div className="space-y-1">
+                  <div className="w-full h-2.5 rounded-full bg-slate-800 overflow-hidden print:bg-slate-200">
+                    <div
+                      className={`h-full transition-all duration-300 ${gaugeBarClass}`}
+                      style={{ width: `${evaluation.scoreRisque}%` }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-500 flex justify-between print:text-slate-600">
+                    <span>0 = risque faible</span>
+                    <span>100 = risque critique</span>
+                  </p>
                 </div>
               )}
             </div>
@@ -1527,37 +1549,116 @@ export default function HomePage() {
 
                 {activeTab === 'budget' && (
                   <div className="space-y-4">
+                    {/* SÉLECTEUR PARTICULIER VS PROFESSIONNEL */}
+                    <div className="rounded-lg bg-slate-950 p-3 border border-slate-800 space-y-2 print:bg-slate-100 print:border-slate-300">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-semibold text-slate-200 print:text-black">
+                          Profil du vendeur
+                        </p>
+                        <div className="flex gap-1.5 print:hidden">
+                          <button
+                            type="button"
+                            onClick={() => setSellerProfile('particulier')}
+                            className={`text-xs px-2.5 py-1 rounded-md border cursor-pointer ${
+                              sellerProfile === 'particulier'
+                                ? 'bg-emerald-500 text-slate-950 border-emerald-400 font-semibold'
+                                : 'bg-slate-900 text-slate-300 border-slate-700'
+                            }`}
+                          >
+                            Particulier
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSellerProfile('pro')}
+                            className={`text-xs px-2.5 py-1 rounded-md border cursor-pointer ${
+                              sellerProfile === 'pro'
+                                ? 'bg-emerald-500 text-slate-950 border-emerald-400 font-semibold'
+                                : 'bg-slate-900 text-slate-300 border-slate-700'
+                            }`}
+                          >
+                            Professionnel
+                          </button>
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-slate-300 print:text-black">
+                        {sellerProfile === 'pro'
+                          ? 'Vendeur professionnel : vous bénéficiez de la garantie légale de conformité de 2 ans sur les biens d’occasion (en plus des vices cachés). Exigez la remise à niveau préventive écrite sur le bon de commande ou une remise équivalente.'
+                          : 'Vendeur particulier : aucune garantie commerciale obligatoire ; seule la garantie des vices cachés (Art. 1641 du Code civil) s’applique. Négociez le prix en amont pour couvrir les travaux préventifs.'}
+                      </p>
+                    </div>
+
                     {fullReport.listedPriceEur !== null &&
                       fullReport.truePurchaseCostIndep !== null &&
                       fullReport.truePurchaseCostDealer !== null &&
                       targetPriceRange && (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div className="rounded-lg bg-slate-950 p-3 border border-amber-700/50 space-y-1 print:bg-slate-100 print:border-slate-300">
-                            <p className="text-xs font-semibold text-amber-300 print:text-black">
-                              Coût réel estimé
-                            </p>
-                            <p className="text-sm font-bold text-white print:text-black">
-                              {fullReport.truePurchaseCostIndep.toLocaleString('fr-FR')} € –{' '}
-                              {fullReport.truePurchaseCostDealer.toLocaleString('fr-FR')} €
-                            </p>
-                            <p className="text-[11px] text-slate-400 print:text-slate-700">
-                              Prix affiché ({fullReport.listedPriceEur.toLocaleString('fr-FR')} €) + travaux préventifs.
-                            </p>
+                        <>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div className="rounded-lg bg-slate-950 p-3 border border-amber-700/50 space-y-1 print:bg-slate-100 print:border-slate-300">
+                              <p className="text-xs font-semibold text-amber-300 print:text-black">
+                                Coût réel estimé
+                              </p>
+                              <p className="text-sm font-bold text-white print:text-black">
+                                {fullReport.truePurchaseCostIndep.toLocaleString('fr-FR')} € –{' '}
+                                {fullReport.truePurchaseCostDealer.toLocaleString('fr-FR')} €
+                              </p>
+                              <p className="text-[11px] text-slate-400 print:text-slate-700">
+                                Prix affiché ({fullReport.listedPriceEur.toLocaleString('fr-FR')} €) + travaux préventifs.
+                              </p>
+                            </div>
+
+                            <div className="rounded-lg bg-slate-950 p-3 border border-emerald-700/50 space-y-1 print:bg-slate-100 print:border-slate-300">
+                              <p className="text-xs font-semibold text-emerald-300 print:text-black">
+                                Prix cible recommandé
+                              </p>
+                              <p className="text-sm font-bold text-white print:text-black">
+                                {targetPriceRange.low.toLocaleString('fr-FR')} € –{' '}
+                                {targetPriceRange.high.toLocaleString('fr-FR')} €
+                              </p>
+                              <p className="text-[11px] text-slate-400 print:text-slate-700">
+                                Prix affiché moins le budget travaux à déduire.
+                              </p>
+                            </div>
                           </div>
 
-                          <div className="rounded-lg bg-slate-950 p-3 border border-emerald-700/50 space-y-1 print:bg-slate-100 print:border-slate-300">
-                            <p className="text-xs font-semibold text-emerald-300 print:text-black">
-                              Prix cible recommandé
-                            </p>
-                            <p className="text-sm font-bold text-white print:text-black">
-                              {targetPriceRange.low.toLocaleString('fr-FR')} € –{' '}
-                              {targetPriceRange.high.toLocaleString('fr-FR')} €
-                            </p>
-                            <p className="text-[11px] text-slate-400 print:text-slate-700">
-                              Prix affiché moins le budget travaux à déduire.
-                            </p>
+                          {/* SIMULATEUR DE NÉGOCIATION INTERACTIF */}
+                          <div className="rounded-lg bg-slate-950 p-3 border border-slate-800 space-y-2 print:hidden">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-semibold text-emerald-300">
+                                Simulateur de négociation
+                              </span>
+                              <span className="font-mono text-slate-200">
+                                Remise obtenue : <strong>-{simulatedDiscount.toLocaleString('fr-FR')} €</strong>
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={maxSimulatedDiscount}
+                              step={50}
+                              value={simulatedDiscount}
+                              onChange={(e) => setSimulatedDiscount(Number(e.target.value))}
+                              className="w-full accent-emerald-500 cursor-pointer"
+                            />
+                            <div className="flex flex-wrap justify-between gap-2 text-xs text-slate-300">
+                              <span>
+                                Prix négocié :{' '}
+                                <strong className="text-white">
+                                  {Math.max(0, fullReport.listedPriceEur - simulatedDiscount).toLocaleString('fr-FR')} €
+                                </strong>
+                              </span>
+                              <span>
+                                Coût réel final :{' '}
+                                <strong className="text-emerald-300">
+                                  {(
+                                    Math.max(0, fullReport.listedPriceEur - simulatedDiscount) +
+                                    fullReport.negotiationAdvice.suggestedDiscountIndep
+                                  ).toLocaleString('fr-FR')}{' '}
+                                  €
+                                </strong>
+                              </span>
+                            </div>
                           </div>
-                        </div>
+                        </>
                       )}
 
                     <div className="rounded-lg bg-slate-950 p-3 border border-slate-800 space-y-1 print:bg-slate-100 print:border-slate-300">
@@ -1633,7 +1734,6 @@ export default function HomePage() {
 
                 {activeTab === 'inspection' && (
                   <div className="space-y-4">
-                    {/* VERDICT TERRAIN DYNAMIQUE + BARRE DE PROGRESSION COLORÉE */}
                     <div className="rounded-lg bg-slate-950 border border-slate-800 p-3 space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span
@@ -1733,72 +1833,74 @@ export default function HomePage() {
                 )}
 
                 {activeTab === 'achat' && (
-                  <div className="space-y-4">
+                  <div className="space-y-3">
                     {includeCerfaBump ? (
-                      <div className="rounded-xl bg-slate-950 border border-amber-600/50 p-4 space-y-4 print:bg-white print:border-slate-300 print:text-black">
+                      <div className="rounded-xl bg-slate-950 border border-amber-600/50 p-4 space-y-3 print:bg-white print:border-slate-300 print:text-black">
                         <p className="text-xs font-bold uppercase tracking-wider text-amber-300 print:text-black">
                           Pack Achat Serein — Sécurité jour J & Protection Litige
                         </p>
 
-                        <div className="space-y-1.5">
-                          <p className="text-xs font-semibold text-slate-200 print:text-black">
+                        <details open className="rounded-lg bg-slate-900/70 border border-slate-800 p-3">
+                          <summary className="text-xs font-semibold text-slate-100 cursor-pointer">
                             1. Démarches cession (Cerfa 15776*02) & immatriculation
-                          </p>
-                          <ol className="list-decimal list-inside text-xs text-slate-300 space-y-1 print:text-black">
+                          </summary>
+                          <ol className="mt-2.5 list-decimal list-inside text-xs text-slate-300 space-y-1.5 print:text-black">
                             {fullReport.cerfaAndLitigationPack.cessionAndRegistrationSteps.map(
                               (step, idx) => (
                                 <li key={idx}>{step}</li>
                               )
                             )}
                           </ol>
-                        </div>
+                        </details>
 
-                        <div className="space-y-1.5 pt-3 border-t border-slate-800 print:border-slate-300">
-                          <p className="text-xs font-semibold text-emerald-300 print:text-black">
+                        <details className="rounded-lg bg-slate-900/70 border border-slate-800 p-3">
+                          <summary className="text-xs font-semibold text-emerald-300 cursor-pointer">
                             2. Check-list anti-fraude au paiement
-                          </p>
-                          <ul className="list-disc list-inside text-xs text-slate-300 space-y-1 print:text-black">
+                          </summary>
+                          <ul className="mt-2.5 list-disc list-inside text-xs text-slate-300 space-y-1.5 print:text-black">
                             {fullReport.cerfaAndLitigationPack.paymentAntiFraudChecklist.map(
                               (rule, idx) => (
                                 <li key={idx}>{rule}</li>
                               )
                             )}
                           </ul>
-                        </div>
+                        </details>
 
-                        <div className="space-y-2 pt-3 border-t border-slate-800 print:border-slate-300">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <p className="text-xs font-semibold text-emerald-300 print:text-black">
-                              3. Attestation de transparence vendeur (à faire signer le jour J)
-                            </p>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleCopyText(
-                                  fullReport.cerfaAndLitigationPack.sellerTransparencyAttestation,
-                                  'attestation'
-                                )
-                              }
-                              className="text-xs px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 cursor-pointer print:hidden"
-                            >
-                              {copiedKey === 'attestation' ? 'Copié ✓' : 'Copier l’attestation'}
-                            </button>
+                        <details className="rounded-lg bg-slate-900/70 border border-slate-800 p-3">
+                          <summary className="text-xs font-semibold text-emerald-300 cursor-pointer">
+                            3. Attestation de transparence vendeur (à faire signer le jour J)
+                          </summary>
+                          <div className="mt-2.5 space-y-2">
+                            <div className="flex justify-end print:hidden">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleCopyText(
+                                    fullReport.cerfaAndLitigationPack.sellerTransparencyAttestation,
+                                    'attestation'
+                                  )
+                                }
+                                className="text-xs px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 cursor-pointer"
+                              >
+                                {copiedKey === 'attestation' ? 'Copié ✓' : 'Copier l’attestation'}
+                              </button>
+                            </div>
+                            <pre className="rounded-lg bg-slate-950 border border-slate-800 p-3 text-xs text-slate-200 whitespace-pre-wrap break-words print:bg-slate-100 print:text-black print:border-slate-300">
+                              {fullReport.cerfaAndLitigationPack.sellerTransparencyAttestation}
+                            </pre>
                           </div>
-                          <pre className="rounded-lg bg-slate-900 border border-slate-800 p-3 text-xs text-slate-200 whitespace-pre-wrap break-words print:bg-slate-100 print:text-black print:border-slate-300">
-                            {fullReport.cerfaAndLitigationPack.sellerTransparencyAttestation}
-                          </pre>
-                        </div>
+                        </details>
 
-                        <div className="space-y-2 pt-3 border-t border-slate-800 print:border-slate-300">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <p className="text-xs font-semibold text-amber-300 print:text-black">
-                              4. Modèle de Lettre Recommandée (LRAR — Litige / Vice caché)
-                            </p>
-                            <div className="flex items-center gap-2 shrink-0 print:hidden">
+                        <details className="rounded-lg bg-slate-900/70 border border-slate-800 p-3">
+                          <summary className="text-xs font-semibold text-amber-300 cursor-pointer">
+                            4. Modèle de Lettre Recommandée (LRAR — Litige / Vice caché)
+                          </summary>
+                          <div className="mt-2.5 space-y-2">
+                            <div className="flex items-center justify-end gap-2 print:hidden">
                               <button
                                 type="button"
                                 onClick={() => setExpandLetter((prev) => !prev)}
-                                className="text-xs px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 cursor-pointer"
+                                className="text-xs px-2.5 py-1 rounded bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 cursor-pointer"
                               >
                                 {expandLetter ? 'Réduire' : 'Afficher tout'}
                               </button>
@@ -1815,21 +1917,21 @@ export default function HomePage() {
                                 {copiedKey === 'rar' ? 'Copié ✓' : 'Copier la lettre'}
                               </button>
                             </div>
+                            <p className="text-[11px] text-amber-200/80 bg-amber-950/30 p-2 rounded border border-amber-800/40 print:bg-slate-100 print:text-black print:border-slate-300">
+                              ⚠️ <strong>Information documentaire & preuves :</strong> Remplacez tous les champs entre crochets <code>[...]</code> et adaptez le délai à votre situation. En cas de litige (notamment vice caché), la réunion de preuves objectives (factures, diagnostic, expertise) est déterminante. Ce modèle ne remplace pas l’avis d’un avocat ou d’une protection juridique.
+                            </p>
+                            <pre
+                              style={{ colorScheme: 'dark' }}
+                              className={`rounded-lg bg-slate-950 border border-slate-800 p-3 text-xs text-slate-200 whitespace-pre-wrap break-words print:bg-slate-100 print:text-black print:border-slate-300 print:overflow-visible ${
+                                expandLetter
+                                  ? 'overflow-visible'
+                                  : 'max-h-64 overflow-y-auto overflow-x-hidden'
+                              }`}
+                            >
+                              {fullReport.cerfaAndLitigationPack.registeredMailTemplate}
+                            </pre>
                           </div>
-                          <p className="text-[11px] text-amber-200/80 bg-amber-950/30 p-2 rounded border border-amber-800/40 print:bg-slate-100 print:text-black print:border-slate-300">
-                            ⚠️ <strong>Information documentaire & preuves :</strong> Remplacez tous les champs entre crochets <code>[...]</code> et adaptez le délai à votre situation. En cas de litige (notamment vice caché), la réunion de preuves objectives (factures, diagnostic, expertise) est déterminante. Ce modèle ne remplace pas l’avis d’un avocat ou d’une protection juridique.
-                          </p>
-                          <pre
-                            style={{ colorScheme: 'dark' }}
-                            className={`rounded-lg bg-slate-900 border border-slate-800 p-3 text-xs text-slate-200 whitespace-pre-wrap break-words print:bg-slate-100 print:text-black print:border-slate-300 print:overflow-visible ${
-                              expandLetter
-                                ? 'overflow-visible'
-                                : 'max-h-64 overflow-y-auto overflow-x-hidden'
-                            }`}
-                          >
-                            {fullReport.cerfaAndLitigationPack.registeredMailTemplate}
-                          </pre>
-                        </div>
+                        </details>
                       </div>
                     ) : (
                       <div className="rounded-xl bg-slate-950 border border-slate-800 p-4 space-y-3">
