@@ -417,12 +417,12 @@ export default function HomePage() {
     }
 
     const hasOfficialDocData = Boolean(
-      result?.kind === 'pdf' ||
-        extraction?.vin ||
-        extraction?.cnit ||
-        extraction?.norme_euro ||
-        (extraction?.releves_kilometrage && extraction.releves_kilometrage.length > 0) ||
-        (extraction?.defauts_utac && extraction.defauts_utac.length > 0)
+      result &&
+        (result.kind === 'pdf' ||
+          extraction?.vin ||
+          extraction?.cnit ||
+          (extraction?.releves_kilometrage && extraction.releves_kilometrage.length > 0) ||
+          (extraction?.defauts_utac && extraction.defauts_utac.length > 0))
     );
 
     if (hasOfficialDocData) {
