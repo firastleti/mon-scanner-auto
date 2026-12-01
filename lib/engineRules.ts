@@ -200,7 +200,7 @@ export const ENGINE_RULES: EngineRule[] = [
     id: 'adblue_scr_generic',
     label: 'Système antipollution SCR / AdBlue',
     organGroup: 'depollution',
-    matchKeywords: /bluehdi|tdi|dci|hdi|diesel/i,
+    matchKeywords: /bluehdi|\badblue\b|\bscr\b/i,
     fixYear: 2024,
     fixMonth: 12,
     riskTitle: 'Défaillance injecteur / réservoir / pompe AdBlue',
@@ -546,18 +546,18 @@ function buildCostTier(indepCost: number): { tier: CostTier; label: string } {
 
 function detectListingRedFlags(rawNotes?: string): {
   scorePenalty: number;
+  isNonRunning: boolean;
   alerts: string[];
   questions: string[];
-  isNonRunning: boolean;
 } {
   if (!rawNotes || !rawNotes.trim()) {
-    return { scorePenalty: 0, alerts: [], questions: [], isNonRunning: false };
+    return { scorePenalty: 0, isNonRunning: false, alerts: [], questions: [] };
   }
 
   let scorePenalty = 0;
+  let isNonRunning = false;
   const alerts: string[] = [];
   const questions: string[] = [];
-  let isNonRunning = false;
 
   if (
     /carte\s*grise.*(retard|perdu|manquant|à\s*faire|a\s*faire|pas\s*à\s*mon\s*nom|pas\s*a\s*mon\s*nom)|2\s*cartes?\s*grises?/i.test(
@@ -593,12 +593,12 @@ function detectListingRedFlags(rawNotes?: string): {
     )
   ) {
     isNonRunning = true;
-    scorePenalty += 22;
+    scorePenalty += 25;
     alerts.push(
       'Véhicule non roulant / immobilisé : prévoir un transport sur plateau (essai routier impossible) et une remise en route complète (batterie, fluides, freins, pneus, distribution).'
     );
     questions.push(
-      'Le moteur tourne-t-il à la main ou avec une batterie neuve, et pourquoi le véhicule est-il immobilisé ?'
+      'Le moteur tourne-t-il à la main ou avec des câbles de démarrage, et pourquoi le véhicule a-t-il été immobilisé ?'
     );
   }
 
@@ -616,7 +616,7 @@ function detectListingRedFlags(rawNotes?: string): {
     );
   }
 
-  return { scorePenalty, alerts, questions, isNonRunning };
+  return { scorePenalty, isNonRunning, alerts, questions };
 }
 
 export function evaluateVehicle(
@@ -788,13 +788,12 @@ export function evaluateVehicle(
 
   let totalIndep = intrinsicRisk ? intrinsicRisk.costIndep : 0;
   let totalDealer = intrinsicRisk ? intrinsicRisk.costDealer : 0;
+  let minorDefectsCount = 0;
 
   if (listingFlags.isNonRunning) {
     totalIndep = Math.max(totalIndep, 950);
     totalDealer = Math.max(totalDealer, 1450);
   }
-
-  let minorDefectsCount = 0;
 
   for (const defect of defautsUtac) {
     const mapped = mapUtacDefectToOrganAndCost(defect);

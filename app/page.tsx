@@ -116,6 +116,14 @@ function slugifyFileName(value: string): string {
   return clean || 'vehicule';
 }
 
+function sanitizeForPdf(value: string): string {
+  return value
+    .replace(/[\u00a0\u202f]/g, ' ')
+    .replace(/\u2013|\u2014/g, '-')
+    .replace(/\u2018|\u2019/g, "'")
+    .replace(/\u201c|\u201d/g, '"');
+}
+
 export default function HomePage() {
   const [loadingFile, setLoadingFile] = useState(false);
   const [loadingAi, setLoadingAi] = useState(false);
@@ -166,7 +174,6 @@ export default function HomePage() {
     const params = new URLSearchParams(window.location.search);
     setIsLocalHost(local || params.get('test') === '1');
 
-    // 1. Retour depuis Stripe Checkout
     const checkoutStatus = params.get('checkout');
     const sessionId = params.get('session_id');
     if (checkoutStatus === 'cancelled') {
@@ -230,7 +237,6 @@ export default function HomePage() {
         });
     }
 
-    // 2. Reprise via Magic Link
     const mlToken = params.get('ml');
     if (mlToken) {
       fetch(`/api/magic-link?token=${encodeURIComponent(mlToken)}`)
@@ -831,30 +837,35 @@ export default function HomePage() {
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(11);
       doc.setTextColor(15, 23, 42);
-      doc.text(title, margin, y);
-      y += 5.5;
+      doc.text(sanitizeForPdf(title), margin, y);
+      y += 6;
     };
 
     const addParagraph = (text: string, fontSize = 9.5, isBold = false) => {
       doc.setFont('helvetica', isBold ? 'bold' : 'normal');
       doc.setFontSize(fontSize);
       doc.setTextColor(30, 41, 59);
-      const lines = doc.splitTextToSize(text, maxLineWidth) as string[];
-      for (const line of lines) {
-        if (y > pageHeight - 16) {
-          doc.addPage();
-          y = 18;
+      const cleanText = sanitizeForPdf(text);
+      const paragraphs = cleanText.split('\n');
+      for (const para of paragraphs) {
+        const lines = doc.splitTextToSize(para, maxLineWidth) as string[];
+        for (const line of lines) {
+          if (y > pageHeight - 16) {
+            doc.addPage();
+            y = 18;
+          }
+          doc.text(line, margin, y);
+          y += fontSize * 0.48;
         }
-        doc.text(line, margin, y);
-        y += fontSize * 0.45;
+        y += 1.5;
       }
-      y += 2.5;
+      y += 1.5;
     };
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(15);
     doc.setTextColor(6, 95, 70);
-    doc.text('Scanner Auto — Dossier d’aide à l’achat', margin, y);
+    doc.text(sanitizeForPdf('Scanner Auto — Dossier d’aide à l’achat'), margin, y);
     y += 7;
 
     addParagraph(fullReport.vehicleTitle, 11, true);
@@ -889,7 +900,7 @@ export default function HomePage() {
           'fr-FR'
         )} € | Prix cible recommandé : ${targetPriceRange.low.toLocaleString(
           'fr-FR'
-        )} € – ${targetPriceRange.high.toLocaleString('fr-FR')} €.`,
+        )} € - ${targetPriceRange.high.toLocaleString('fr-FR')} €.`,
         9.5,
         true
       );
@@ -901,7 +912,7 @@ export default function HomePage() {
     if (evaluation.alerts.length > 0) {
       addSectionTitle('3. Points d’attention détectés');
       for (const alert of evaluation.alerts) {
-        addParagraph(`• ${alert}`);
+        addParagraph(`- ${alert}`);
       }
     }
 
@@ -912,10 +923,10 @@ export default function HomePage() {
         st === 'ok'
           ? '[OK] '
           : st === 'defect'
-            ? '[DÉFAUT] '
+            ? '[DEFAUT] '
             : st === 'verify'
-              ? '[À VÉRIFIER] '
-              : '[  ] ';
+              ? '[A VERIFIER] '
+              : '[ ] ';
       addParagraph(`${prefix}${item}`);
     });
 
@@ -936,7 +947,7 @@ export default function HomePage() {
       y += 2;
       addParagraph('Sécurité paiement :', 9.5, true);
       for (const rule of fullReport.cerfaAndLitigationPack.paymentAntiFraudChecklist) {
-        addParagraph(`• ${rule}`, 9);
+        addParagraph(`- ${rule}`, 9);
       }
       y += 2;
       addParagraph(fullReport.cerfaAndLitigationPack.sellerTransparencyAttestation, 8.8, false);

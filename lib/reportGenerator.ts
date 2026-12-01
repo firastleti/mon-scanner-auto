@@ -35,10 +35,10 @@ export interface FullVehicleReport {
 function extractPriceFromText(rawText?: string): number | null {
   if (!rawText) return null;
   const matches = Array.from(
-    rawText.matchAll(/(\d{1,3}(?:[\s\u00a0]\d{3})+|\d{4,6})\s*(?:€|eur\b)/gi)
+    rawText.matchAll(/(\d{1,3}(?:[\s\u00a0\u202f]\d{3})+|\d{4,6})\s*(?:€|eur\b)/gi)
   );
   for (const m of matches) {
-    const cleaned = Number(m[1].replace(/[\s\u00a0]/g, ''));
+    const cleaned = Number(m[1].replace(/[\s\u00a0\u202f]/g, ''));
     if (!Number.isNaN(cleaned) && cleaned >= 800 && cleaned <= 250000) {
       return cleaned;
     }
