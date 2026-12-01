@@ -548,14 +548,16 @@ function detectListingRedFlags(rawNotes?: string): {
   scorePenalty: number;
   alerts: string[];
   questions: string[];
+  isNonRunning: boolean;
 } {
   if (!rawNotes || !rawNotes.trim()) {
-    return { scorePenalty: 0, alerts: [], questions: [] };
+    return { scorePenalty: 0, alerts: [], questions: [], isNonRunning: false };
   }
 
   let scorePenalty = 0;
   const alerts: string[] = [];
   const questions: string[] = [];
+  let isNonRunning = false;
 
   if (
     /carte\s*grise.*(retard|perdu|manquant|à\s*faire|a\s*faire|pas\s*à\s*mon\s*nom|pas\s*a\s*mon\s*nom)|2\s*cartes?\s*grises?/i.test(
@@ -586,6 +588,21 @@ function detectListingRedFlags(rawNotes?: string): {
   }
 
   if (
+    /non\s*roulant|ne\s*roule\s*pas|pas\s*roul[eé]e?\s*depuis|immobilis[eé]e?\s*depuis/i.test(
+      rawNotes
+    )
+  ) {
+    isNonRunning = true;
+    scorePenalty += 22;
+    alerts.push(
+      'Véhicule non roulant / immobilisé : prévoir un transport sur plateau (essai routier impossible) et une remise en route complète (batterie, fluides, freins, pneus, distribution).'
+    );
+    questions.push(
+      'Le moteur tourne-t-il à la main ou avec une batterie neuve, et pourquoi le véhicule est-il immobilisé ?'
+    );
+  }
+
+  if (
     /\b(import[eé]?|importation|coc\b|certificat\s*de\s*conformit[eé]|malus|plaque\s*ww|quitus\s*fiscal)\b/i.test(
       rawNotes
     )
@@ -599,7 +616,7 @@ function detectListingRedFlags(rawNotes?: string): {
     );
   }
 
-  return { scorePenalty, alerts, questions };
+  return { scorePenalty, alerts, questions, isNonRunning };
 }
 
 export function evaluateVehicle(
@@ -771,6 +788,12 @@ export function evaluateVehicle(
 
   let totalIndep = intrinsicRisk ? intrinsicRisk.costIndep : 0;
   let totalDealer = intrinsicRisk ? intrinsicRisk.costDealer : 0;
+
+  if (listingFlags.isNonRunning) {
+    totalIndep = Math.max(totalIndep, 950);
+    totalDealer = Math.max(totalDealer, 1450);
+  }
+
   let minorDefectsCount = 0;
 
   for (const defect of defautsUtac) {
