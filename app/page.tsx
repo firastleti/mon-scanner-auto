@@ -122,7 +122,7 @@ function sanitizeForPdf(value: string): string {
     .replace(/[\u00a0\u202f]/g, ' ')
     .replace(/\u2013|\u2014/g, '-')
     .replace(/\u2018|\u2019/g, "'")
-    .replace(/\u201c|\u201d/g, '"');
+    .replace(/\u201c|\u201d|\u00ab|\u00bb/g, '"');
 }
 
 export default function HomePage() {
@@ -282,7 +282,7 @@ export default function HomePage() {
 
   const parsedManualPrice = useMemo(() => {
     const cleaned = Number(listedPriceInput.replace(/[^\d]/g, ''));
-    if (!Number.isNaN(cleaned) && cleaned >= 300 && cleaned <= 250000) {
+    if (!Number.isNaN(cleaned) && cleaned >= 50 && cleaned <= 250000) {
       return cleaned;
     }
     return extractPriceFromText(extraNotes);
@@ -507,11 +507,11 @@ export default function HomePage() {
     }
 
     const low = Math.max(
-      300,
+      100,
       fullReport.listedPriceEur - fullReport.negotiationAdvice.suggestedDiscountDealer
     );
     const high = Math.max(
-      300,
+      100,
       fullReport.listedPriceEur - fullReport.negotiationAdvice.suggestedDiscountIndep
     );
     const isCappedAtFloor = low === high;
@@ -525,7 +525,7 @@ export default function HomePage() {
     if (!fullReport || fullReport.listedPriceEur === null) return 2500;
     return Math.min(
       Math.max(2500, Math.round(fullReport.negotiationAdvice.suggestedDiscountDealer * 1.5)),
-      Math.max(300, fullReport.listedPriceEur)
+      Math.max(100, fullReport.listedPriceEur)
     );
   }, [fullReport]);
 
@@ -1055,7 +1055,7 @@ export default function HomePage() {
 
   return (
     <main className="min-h-screen bg-slate-950 text-slate-100 p-4 sm:p-6 pb-28 flex flex-col items-center justify-center print:bg-white print:text-black print:p-0">
-      <div className="w-full max-w-2xl rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:p-6 space-y-5 print:border-none print:bg-white print:max-w-none print:p-4">
+      <div className="w-full max-w-2xl rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:p-6 space-y-5 print:border-0 print:bg-white print:max-w-none print:p-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 print:hidden">
           <div>
             <h1 className="text-xl font-bold">Scanner Auto</h1>
@@ -1141,7 +1141,7 @@ export default function HomePage() {
             </label>
             <input
               type="number"
-              min={300}
+              min={50}
               max={250000}
               value={listedPriceInput}
               onChange={(e) => setListedPriceInput(e.target.value)}
@@ -1187,7 +1187,7 @@ export default function HomePage() {
         )}
 
         {evaluation && (
-          <div className="rounded-xl bg-slate-950 border border-slate-800 p-4 space-y-4 print:bg-white print:border-slate-300 print:text-black">
+          <div className="rounded-xl bg-slate-950 border border-slate-800 p-4 space-y-4 print:bg-white print:border-0 print:p-0 print:text-black">
             {isDemoMode && (
               <div className="rounded-lg bg-indigo-950/50 border border-indigo-700/60 px-3 py-2 text-xs text-indigo-200 flex items-center justify-between print:hidden">
                 <span>💡 Ceci est une simulation d’exemple (Peugeot 208 — 8 900 €).</span>
@@ -1496,7 +1496,7 @@ export default function HomePage() {
             )}
 
             {isUnlocked && fullReport && (
-              <div className="rounded-xl bg-slate-900 border border-emerald-600/60 p-4 space-y-4 text-sm print:bg-white print:border-slate-300 print:text-black">
+              <div className="rounded-xl bg-slate-900 border border-emerald-600/60 p-4 space-y-4 text-sm print:bg-white print:border-0 print:p-0 print:text-black">
                 <div className="flex flex-col gap-3 border-b border-slate-800 pb-4 print:border-slate-300">
                   <div className="w-full">
                     <p className="text-[11px] uppercase tracking-wider text-emerald-400 font-semibold print:text-black">
@@ -1740,7 +1740,7 @@ export default function HomePage() {
                         </p>
                         <input
                           type="number"
-                          min={300}
+                          min={50}
                           max={250000}
                           value={listedPriceInput}
                           onChange={(e) => setListedPriceInput(e.target.value)}
@@ -2021,7 +2021,7 @@ export default function HomePage() {
                       4. Démarches Achat & Protection Litige
                     </p>
                     {includeCerfaBump ? (
-                      <div className="rounded-xl bg-slate-950 border border-amber-600/50 p-4 space-y-3 print:bg-white print:border-slate-300 print:text-black">
+                      <div className="rounded-xl bg-slate-950 border border-amber-600/50 p-4 space-y-3 print:bg-white print:border-0 print:p-0 print:text-black">
                         <p className="text-xs font-bold uppercase tracking-wider text-amber-300 print:text-black">
                           Pack Achat Serein — Sécurité jour J & Protection Litige
                         </p>

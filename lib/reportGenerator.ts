@@ -39,7 +39,7 @@ export function extractPriceFromText(rawText?: string): number | null {
   );
   for (const m of matches) {
     const cleaned = Number(m[1].replace(/[\s\u00a0\u202f]/g, ''));
-    if (!Number.isNaN(cleaned) && cleaned >= 300 && cleaned <= 250000) {
+    if (!Number.isNaN(cleaned) && cleaned >= 100 && cleaned <= 250000) {
       return cleaned;
     }
   }
@@ -180,7 +180,7 @@ export function buildFullReport(
         )} € de frais d’entretien/remise à niveau à prévoir. Seriez-vous ouvert à ${
           listedPriceEur !== null
             ? `une proposition autour de ${Math.max(
-                300,
+                100,
                 listedPriceEur - suggestedDiscountIndep
               ).toLocaleString('fr-FR')} €`
             : 'une proposition ajustée'

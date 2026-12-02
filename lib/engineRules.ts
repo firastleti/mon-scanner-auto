@@ -792,13 +792,13 @@ function detectListingRedFlags(rawNotes?: string): {
   }
 
   if (
-    /contr[oô]le\s*technique\s*(valide)?\s*[:\-\n\r]*\s*non\b|ct\s*(valide)?\s*[:\-\n\r]*\s*non\b|\b(en|dans)\s*l['’\s][eé]tat\b|\bpour\s*(pi[eè]ces|m[eé]cano|bricoleur)\b|\bid[eé]al\s*(m[eé]cano|bricoleur)\b|\b[àa]\s*restaurer\b|\bsans\s*(ct|contr[oô]le\s*technique)\b/i.test(
+    /contr[oô]le\s*technique\s*(valide)?\s*[:\-\n\r]*\s*non\b|ct\s*(valide)?\s*[:\-\n\r]*\s*non\b|ct\s*(de\s*)?plus\s*(de\s*)?6\s*mois|ct\s*(d[eé]pass[eé]|p[eé]rim[eé]|expir[eé]|non\s*valide|[àa]\s*refaire)|\b(en|dans)\s*l['’\s][eé]tat\b|\bpour\s*(pi[eè]ces|m[eé]cano|bricoleur)\b|\bid[eé]al\s*(m[eé]cano|bricoleur)\b|\b[àa]\s*restaurer\b|\bsans\s*(ct|contr[oô]le\s*technique)\b/i.test(
       rawNotes
     )
   ) {
     scorePenalty += 22;
     alerts.push(
-      'Red flag juridique / vente « en l’état » (annonce) : contrôle technique non valide, vente en l’état ou réservée mécano/bricoleur — un CT de moins de 6 mois reste obligatoire pour immatriculer un véhicule de plus de 4 ans.'
+      'Red flag juridique / vente « en l’état » (annonce) : contrôle technique non valide ou dépassé (> 6 mois), vente en l’état ou réservée mécano/bricoleur — un CT de moins de 6 mois reste obligatoire pour immatriculer un véhicule de plus de 4 ans.'
     );
     questions.push(
       'Un contrôle technique de moins de 6 mois sera-t-il bien passé avant la vente ?'
