@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { VehicleExtraction } from '@/lib/geminiExtractor';
 
-const GEMINI_MODEL = process.env.GEMINI_EXTRACT_MODEL || 'gemini-2.5-flash';
+const GEMINI_MODEL = process.env.GEMINI_EXTRACT_MODEL || 'gemini-3.5-flash-lite';
 
 function buildExtractionPrompt(extraNotes?: string, pdfText?: string): string {
   const parts: string[] = [
