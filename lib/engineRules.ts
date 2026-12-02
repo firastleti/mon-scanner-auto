@@ -664,6 +664,18 @@ function detectListingRedFlags(rawNotes?: string): {
     );
   }
 
+  if (/état\s*du\s*véhicule[\s\S]{0,40}\bendommag[eé]\b|\bendommag[eé]\b/i.test(rawNotes)) {
+    scorePenalty += 20;
+    extraIndepCost += 450;
+    extraDealerCost += 750;
+    alerts.push(
+      'État « Endommagé » signalé dans l’annonce : vérifiez l’origine des dégâts (carrosserie, châssis, choc ou mécanique), l’absence de procédure VGE/VEI et le coût réel de remise en état (~450 € – 750 € indicatif).'
+    );
+    questions.push(
+      'En quoi consiste exactement l’état « endommagé » (carrosserie ou mécanique) et le véhicule a-t-il subi un sinistre déclaré ?'
+    );
+  }
+
   if (/r[eé]parations?\s*(mineures?|majeures?)?\s*[àa]\s*pr[eé]voir/i.test(rawNotes)) {
     scorePenalty += 12;
     extraIndepCost += 300;
