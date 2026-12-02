@@ -335,6 +335,19 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
       'Panne de démarrage / charge signalée (démarreur ou alternateur) : prévoir ~320 € – 520 € et vérifier que le véhicule démarre pour l’essai routier.',
   },
   {
+    id: 'battery_issue',
+    pattern:
+      /\bbatt?erie\s*(hs|[àa]\s*pr[eé]voir|[àa]\s*changer|[àa]\s*remplacer|faible|morte|d[eé]charg[eé]e)|probl[eè]me\s*(de\s*)?batt?erie/i,
+    negativeContext: /\bbatt?erie\s*(neuve|remplac[eé]e|chang[eé]e|ok)/i,
+    scorePenalty: 6,
+    costIndep: 110,
+    costDealer: 170,
+    alertMessage:
+      'Batterie à prévoir / faible signalée : prévoir ~110 € – 170 € et vérifier au multimètre que l’alternateur charge correctement (~14 V moteur tournant).',
+    sellerQuestion:
+      'Le véhicule démarre-t-il avec des câbles ou un booster pour effectuer un essai routier complet ?',
+  },
+  {
     id: 'brakes_tires_suspension',
     pattern:
       /(freins?|disques?|plaquettes?|amortisseurs?|rotules?|cardans?|train\s*arri[eè]re|roulement)\s*([àa]\s*pr[eé]voir|[àa]\s*faire|[àa]\s*changer|us[eé]s?|hs)/i,
@@ -824,7 +837,7 @@ function buildCostTier(indepCost: number): { tier: CostTier; label: string } {
   return { tier: 'low', label: 'Faible (< 300 €)' };
 }
 
-function detectListingRedFlags(rawNotes?: string): {
+function detectListingRedFlags(rawNotes?: string, anneeMec?: number | null): {
   scorePenalty: number;
   isNonRunning: boolean;
   extraIndepCost: number;
@@ -867,17 +880,38 @@ function detectListingRedFlags(rawNotes?: string): {
     );
   }
 
-  if (
+  const hasInvalidCtOrAsIs =
     /contr[oô]le\s*technique\s*(valide)?\s*[:\-\n\r]*\s*non\b|ct\s*(valide)?\s*[:\-\n\r]*\s*non\b|ct\s*(de\s*)?plus\s*(de\s*)?6\s*mois|ct\s*(d[eé]pass[eé]|p[eé]rim[eé]|expir[eé]|non\s*valide|[àa]\s*refaire)|\b(en|dans)\s*l['’\s][eé]tat\b|\bpour\s*(pi[eè]ces|m[eé]cano|bricoleur)\b|\bid[eé]al\s*(m[eé]cano|bricoleur)\b|\b[àa]\s*restaurer\b|\bsans\s*(ct|contr[oô]le\s*technique)\b/i.test(
       rawNotes
-    )
-  ) {
+    );
+
+  if (hasInvalidCtOrAsIs) {
     scorePenalty += 22;
     alerts.push(
       'Red flag juridique / vente « en l’état » (annonce) : contrôle technique non valide ou dépassé (> 6 mois), vente en l’état ou réservée mécano/bricoleur — un CT de moins de 6 mois reste obligatoire pour immatriculer un véhicule de plus de 4 ans.'
     );
     questions.push(
       'Un contrôle technique de moins de 6 mois sera-t-il bien passé avant la vente ?'
+    );
+  } else if (
+    typeof anneeMec === 'number' &&
+    anneeMec <= new Date().getFullYear() - 4 &&
+    !/contr[oô]le\s*technique|\bct\b/i.test(rawNotes)
+  ) {
+    scorePenalty += 4;
+    alerts.push(
+      'Contrôle technique non mentionné dans l’annonce : exigez la preuve d’un CT de moins de 6 mois avant la vente.'
+    );
+  }
+
+  if (
+    /nombre\s*de\s*portes\s*[:\-\n\r]*\s*5\b[\s\S]{0,60}nombre\s*de\s*place\(s\)\s*[:\-\n\r]*\s*1\b/i.test(
+      rawNotes
+    )
+  ) {
+    scorePenalty += 4;
+    alerts.push(
+      'Fiche annonce incohérente (5 portes / 1 place) : vérifiez le nombre de places assises (champ S.1) sur la carte grise.'
     );
   }
 
@@ -984,7 +1018,7 @@ export function evaluateVehicle(
     (Array.isArray(extraction.releves_kilometrage) && extraction.releves_kilometrage.length > 0) ||
     defautsUtac.length > 0;
 
-  const listingFlags = detectListingRedFlags(sourceNotes);
+  const listingFlags = detectListingRedFlags(sourceNotes, extraction.annee_mec);
   const priceCheck = evaluatePriceConsistency(extraction, listedPriceEur);
   const contradictionCheck = detectListingContradiction(extraction, sourceNotes);
 
@@ -1187,6 +1221,14 @@ export function evaluateVehicle(
   for (const mention of entretienMentions) {
     const detailLower = (mention.detail ?? '').toLowerCase();
     const isRoutineService = /vidange|filtres?|essuie[- ]glace|ampoule|balais/i.test(detailLower);
+    const isAlreadyHandled =
+      (/batt?erie/i.test(detailLower) && listingFlags.matchedDefectIds.includes('battery_issue')) ||
+      (/vitre|l[eè]ve/i.test(detailLower) &&
+        listingFlags.matchedDefectIds.includes('ac_electrical_window'));
+
+    if (isAlreadyHandled) {
+      continue;
+    }
 
     if (mention.statut === 'defaut_signale') {
       rawScore += 18;
