@@ -7,6 +7,7 @@ import type { VehicleExtraction } from '@/lib/geminiExtractor';
 import type { EngineEvaluationResult, HingeStatus } from '@/lib/engineRules';
 import {
   buildFullReport,
+  extractPriceFromText,
   FullVehicleReport,
   SellerMessageTone,
 } from '@/lib/reportGenerator';
@@ -281,8 +282,11 @@ export default function HomePage() {
 
   const parsedManualPrice = useMemo(() => {
     const cleaned = Number(listedPriceInput.replace(/[^\d]/g, ''));
-    return !Number.isNaN(cleaned) && cleaned >= 300 && cleaned <= 250000 ? cleaned : null;
-  }, [listedPriceInput]);
+    if (!Number.isNaN(cleaned) && cleaned >= 300 && cleaned <= 250000) {
+      return cleaned;
+    }
+    return extractPriceFromText(extraNotes);
+  }, [listedPriceInput, extraNotes]);
 
   const totalPrice = useMemo(() => {
     const base = 19.9;
@@ -503,11 +507,11 @@ export default function HomePage() {
     }
 
     const low = Math.max(
-      500,
+      300,
       fullReport.listedPriceEur - fullReport.negotiationAdvice.suggestedDiscountDealer
     );
     const high = Math.max(
-      500,
+      300,
       fullReport.listedPriceEur - fullReport.negotiationAdvice.suggestedDiscountIndep
     );
     const isCappedAtFloor = low === high;
@@ -521,7 +525,7 @@ export default function HomePage() {
     if (!fullReport || fullReport.listedPriceEur === null) return 2500;
     return Math.min(
       Math.max(2500, Math.round(fullReport.negotiationAdvice.suggestedDiscountDealer * 1.5)),
-      Math.max(500, fullReport.listedPriceEur - 500)
+      Math.max(300, fullReport.listedPriceEur)
     );
   }, [fullReport]);
 
@@ -610,13 +614,16 @@ export default function HomePage() {
     notesOverride?: string
   ) {
     const notesToSend = typeof notesOverride === 'string' ? notesOverride : extraNotes;
+    const priceToSend =
+      parsedManualPrice !== null ? parsedManualPrice : extractPriceFromText(notesToSend);
+
     const evalRes = await fetch('/api/evaluate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         extraction: extractedVehicle,
         extraNotes: notesToSend.trim() || undefined,
-        listedPriceEur: parsedManualPrice,
+        listedPriceEur: priceToSend,
       }),
     });
 
@@ -1814,7 +1821,7 @@ export default function HomePage() {
                       )
                     )}
 
-                    <div className="rounded-lg bg-slate-950 p-3 border border-slate-800 space-y-1 print:bg-slate-100 print:border-slate-300">
+                    <div className="rounded-lg bg-slate-950 p-3 border border-slate-800 space-y-1 print:bg-slate-100 print:border-slate-300 print:break-inside-avoid">
                       <p className="text-xs font-semibold text-emerald-400 print:text-black">
                         Stratégie de négociation
                       </p>
@@ -1828,7 +1835,7 @@ export default function HomePage() {
                       )}
                     </div>
 
-                    <div className="space-y-2">
+                    <div className="space-y-2 print:break-inside-avoid">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <p className="text-xs font-semibold text-emerald-400 print:text-black">
                           Message prêt à envoyer au vendeur
@@ -1932,7 +1939,7 @@ export default function HomePage() {
                         return (
                           <li
                             key={idx}
-                            className="rounded-lg bg-slate-950 border border-slate-800 p-3 space-y-2 print:bg-slate-100 print:border-slate-300"
+                            className="rounded-lg bg-slate-950 border border-slate-800 p-3 space-y-2 print:bg-slate-100 print:border-slate-300 print:break-inside-avoid"
                           >
                             <p
                               className={
@@ -1986,7 +1993,7 @@ export default function HomePage() {
                       })}
                     </ul>
 
-                    <div className="space-y-1.5">
+                    <div className="space-y-1.5 print:break-inside-avoid">
                       <div className="flex items-center justify-between gap-2">
                         <label className="block text-xs font-semibold text-slate-200 print:text-black">
                           Note rapide de visite (incluse dans le PDF)
@@ -2019,7 +2026,7 @@ export default function HomePage() {
                           Pack Achat Serein — Sécurité jour J & Protection Litige
                         </p>
 
-                        <details open className="rounded-lg bg-slate-900/70 border border-slate-800 p-3 print:bg-slate-50 print:border-slate-300">
+                        <details open className="rounded-lg bg-slate-900/70 border border-slate-800 p-3 print:bg-slate-50 print:border-slate-300 print:break-inside-avoid">
                           <summary className="text-xs font-semibold text-slate-100 cursor-pointer print:text-black">
                             1. Démarches cession (Cerfa 15776*02) & immatriculation
                           </summary>
@@ -2032,7 +2039,7 @@ export default function HomePage() {
                           </ol>
                         </details>
 
-                        <details open={isPrinting} className="rounded-lg bg-slate-900/70 border border-slate-800 p-3 print:bg-slate-50 print:border-slate-300">
+                        <details open={isPrinting} className="rounded-lg bg-slate-900/70 border border-slate-800 p-3 print:bg-slate-50 print:border-slate-300 print:break-inside-avoid">
                           <summary className="text-xs font-semibold text-emerald-300 cursor-pointer print:text-black">
                             2. Check-list anti-fraude au paiement
                           </summary>
@@ -2045,7 +2052,7 @@ export default function HomePage() {
                           </ul>
                         </details>
 
-                        <details open={isPrinting} className="rounded-lg bg-slate-900/70 border border-slate-800 p-3 print:bg-slate-50 print:border-slate-300">
+                        <details open={isPrinting} className="rounded-lg bg-slate-900/70 border border-slate-800 p-3 print:bg-slate-50 print:border-slate-300 print:break-inside-avoid">
                           <summary className="text-xs font-semibold text-emerald-300 cursor-pointer print:text-black">
                             3. Attestation de transparence vendeur (à faire signer le jour J)
                           </summary>
@@ -2070,7 +2077,7 @@ export default function HomePage() {
                           </div>
                         </details>
 
-                        <details open={isPrinting} className="rounded-lg bg-slate-900/70 border border-slate-800 p-3 print:bg-slate-50 print:border-slate-300">
+                        <details open={isPrinting} className="rounded-lg bg-slate-900/70 border border-slate-800 p-3 print:bg-slate-50 print:border-slate-300 print:break-inside-avoid">
                           <summary className="text-xs font-semibold text-amber-300 cursor-pointer print:text-black">
                             4. Modèle de Lettre Recommandée (LRAR — Litige / Vice caché)
                           </summary>

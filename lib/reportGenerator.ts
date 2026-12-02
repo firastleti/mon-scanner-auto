@@ -32,14 +32,14 @@ export interface FullVehicleReport {
   };
 }
 
-function extractPriceFromText(rawText?: string): number | null {
+export function extractPriceFromText(rawText?: string): number | null {
   if (!rawText) return null;
   const matches = Array.from(
-    rawText.matchAll(/(\d{1,3}(?:[\s\u00a0\u202f]\d{3})+|\d{4,6})\s*(?:€|eur\b)/gi)
+    rawText.matchAll(/(\d{1,3}(?:[\s\u00a0\u202f]\d{3})+|\d{3,6})\s*(?:€|eur\b)/gi)
   );
   for (const m of matches) {
     const cleaned = Number(m[1].replace(/[\s\u00a0\u202f]/g, ''));
-    if (!Number.isNaN(cleaned) && cleaned >= 800 && cleaned <= 250000) {
+    if (!Number.isNaN(cleaned) && cleaned >= 300 && cleaned <= 250000) {
       return cleaned;
     }
   }
@@ -180,7 +180,7 @@ export function buildFullReport(
         )} € de frais d’entretien/remise à niveau à prévoir. Seriez-vous ouvert à ${
           listedPriceEur !== null
             ? `une proposition autour de ${Math.max(
-                500,
+                300,
                 listedPriceEur - suggestedDiscountIndep
               ).toLocaleString('fr-FR')} €`
             : 'une proposition ajustée'

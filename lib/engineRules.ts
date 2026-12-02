@@ -59,6 +59,17 @@ export interface EngineRule {
   relatedElements: MaintenanceMention['element'][];
 }
 
+export interface ListingDefectRule {
+  id: string;
+  pattern: RegExp;
+  negativeContext?: RegExp;
+  scorePenalty: number;
+  costIndep: number;
+  costDealer: number;
+  alertMessage: string;
+  sellerQuestion?: string;
+}
+
 export interface EngineEvaluationResult {
   matchedEngine: {
     id: string;
@@ -211,6 +222,147 @@ export const ENGINE_RULES: EngineRule[] = [
     costIndep: 850,
     costDealer: 1350,
     relatedElements: ['adblue'],
+  },
+];
+
+export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
+  {
+    id: 'head_gasket_overheating',
+    pattern:
+      /joint\s*de\s*culasse|surchauffe\s*moteur|mayonnaise\s*(dans\s*l['’])?huile|consommation\s*(d['’]eau|de\s*liquide\s*de\s*refroidissement)|pression\s*dans\s*le\s*vase/i,
+    negativeContext: /joint\s*de\s*culasse\s*(refait|remplac[eé]|neuf|chang[eé])\s*(avec\s*facture|r[eé]cemment)?/i,
+    scorePenalty: 34,
+    costIndep: 950,
+    costDealer: 1550,
+    alertMessage:
+      'Défaut moteur majeur signalé (joint de culasse / surchauffe) : prévoir une intervention lourde (dépose culasse, distribution, pompe à eau, fluides : ~950 € – 1 550 €) avec risque de culasse déformée.',
+    sellerQuestion:
+      'Depuis quand le symptôme de joint de culasse est-il apparu et le moteur a-t-il déjà chauffé jusqu’au voyant rouge ?',
+  },
+  {
+    id: 'engine_failure_knocking',
+    pattern:
+      /moteur\s*(hs|cass[eé]|serr[eé]|bloqué|claque|bruit\s*moteur)|bielle|coussinet|fum[eé]e\s*(bleue|blanche\s*[eé]paisse)|perte\s*de\s*compression/i,
+    scorePenalty: 40,
+    costIndep: 1800,
+    costDealer: 2800,
+    alertMessage:
+      'Avarie moteur critique mentionnée dans l’annonce : prévoir une réfection lourde ou un échange standard (~1 800 € – 2 800 €+).',
+    sellerQuestion:
+      'Un diagnostic mécanique a-t-il confirmé l’origine précise du bruit ou de la panne moteur ?',
+  },
+  {
+    id: 'gearbox_failure',
+    pattern:
+      /bo[iî]te\s*(de\s*vitesse)?\s*(hs|cass[eé]e|bloqu[eé]e|[àa]\s*pr[eé]voir|[àa]\s*changer)|vitesse\s*qui\s*(saute|craque)|convertisseur\s*hs|m[eé]catronique/i,
+    negativeContext: /vidange\s*bo[iî]te\s*(faite|effectu[eé]e|ok)/i,
+    scorePenalty: 32,
+    costIndep: 1200,
+    costDealer: 2100,
+    alertMessage:
+      'Défaut de transmission / boîte de vitesses signalé : coût de remise en état élevé (~1 200 € – 2 100 €).',
+    sellerQuestion:
+      'Quels rapports sont concernés sur la boîte de vitesses et le véhicule reste-t-il conduisible sans danger ?',
+  },
+  {
+    id: 'clutch_flywheel',
+    pattern:
+      /embrayage\s*(hs|fatigu[eé]|patine|[àa]\s*pr[eé]voir|[àa]\s*faire|[àa]\s*changer)|but[eé]e\s*d['’]embrayage|volant\s*moteur\s*(hs|[àa]\s*pr[eé]voir|bruyant)/i,
+    negativeContext: /embrayage\s*(neuf|remplac[eé]|chang[eé]|fait)/i,
+    scorePenalty: 18,
+    costIndep: 650,
+    costDealer: 1050,
+    alertMessage:
+      'Usure ou panne d’embrayage / volant moteur signalée : prévoir ~650 € – 1 050 € de remplacement.',
+    sellerQuestion:
+      'L’embrayage patine-t-il déjà en montée ou en accélération franche ?',
+  },
+  {
+    id: 'turbo_issue',
+    pattern:
+      /turbo\s*(hs|cass[eé]|siffle|[àa]\s*pr[eé]voir|[àa]\s*changer|jeu)|durite\s*de\s*turbo\s*perc[eé]e/i,
+    negativeContext: /turbo\s*(neuf|remplac[eé]|chang[eé])/i,
+    scorePenalty: 24,
+    costIndep: 850,
+    costDealer: 1400,
+    alertMessage:
+      'Défaut sur le circuit de suralimentation / turbo signalé : prévoir ~850 € – 1 400 € (et vérifier l’absence de limaille dans l’huile).',
+  },
+  {
+    id: 'injectors_fuel',
+    pattern:
+      /injecteurs?\s*(hs|[àa]\s*pr[eé]voir|[àa]\s*changer|grip[eé]|fuite)|pompe\s*[àa]\s*injection|rampe\s*commune/i,
+    negativeContext: /injecteurs?\s*(neufs?|remplac[eé]s?|chang[eé]s?)/i,
+    scorePenalty: 20,
+    costIndep: 700,
+    costDealer: 1150,
+    alertMessage:
+      'Anomalie d’injection mentionnée : prévoir ~700 € – 1 150 € selon le nombre d’injecteurs concernés.',
+  },
+  {
+    id: 'dpf_egr_engine_light',
+    pattern:
+      /voyant\s*(moteur|antipollution|diag)|fap\s*(bouch[eé]|colmat[eé]|hs|[àa]\s*nettoyer|[àa]\s*changer)|vanne\s*egr\s*(hs|encrass[eé]e|[àa]\s*changer)|mode\s*d[eé]grad[eé]/i,
+    negativeContext: /fap\s*(neuf|remplac[eé]|nettoy[eé])|vanne\s*egr\s*(neuve|remplac[eé]e)/i,
+    scorePenalty: 16,
+    costIndep: 450,
+    costDealer: 800,
+    alertMessage:
+      'Alerte antipollution / voyant moteur / mode dégradé signalé : passage à la valise OBD indispensable avant achat (~450 € – 800 €).',
+    sellerQuestion:
+      'Avez-vous le relevé des codes défauts OBD correspondant au voyant moteur / antipollution ?',
+  },
+  {
+    id: 'timing_belt_chain_due',
+    pattern:
+      /(distribution|courroie\s*de\s*distribution|cha[iî]ne\s*de\s*distribution)\s*([àa]\s*pr[eé]voir|[àa]\s*faire|[àa]\s*changer|d[eé]pass[eé]e)/i,
+    scorePenalty: 16,
+    costIndep: 600,
+    costDealer: 950,
+    alertMessage:
+      'Kit distribution à prévoir selon l’annonce : prévoir ~600 € – 950 € (kit + pompe à eau) avant de rouler sereinement.',
+  },
+  {
+    id: 'starter_alternator',
+    pattern:
+      /d[eé]marreur|alternateur\s*(hs|[àa]\s*pr[eé]voir|[àa]\s*changer)|probl[eè]me\s*de\s*d[eé]marrage/i,
+    negativeContext: /(d[eé]marreur|alternateur)\s*(neuf|remplac[eé]|chang[eé])/i,
+    scorePenalty: 14,
+    costIndep: 320,
+    costDealer: 520,
+    alertMessage:
+      'Panne de démarrage / charge signalée (démarreur ou alternateur) : prévoir ~320 € – 520 € et vérifier que le véhicule démarre pour l’essai routier.',
+  },
+  {
+    id: 'brakes_tires_suspension',
+    pattern:
+      /(freins?|disques?|plaquettes?|amortisseurs?|rotules?|cardans?|train\s*arri[eè]re|roulement)\s*([àa]\s*pr[eé]voir|[àa]\s*faire|[àa]\s*changer|us[eé]s?|hs)/i,
+    scorePenalty: 10,
+    costIndep: 350,
+    costDealer: 550,
+    alertMessage:
+      'Éléments de liaison au sol ou freinage à prévoir : chiffrer ~350 € – 550 € selon les essieux concernés.',
+  },
+  {
+    id: 'ac_electrical_window',
+    pattern:
+      /vitre\s*[eé]lectrique|l[eè]ve[- ]vitre|clim(atisation)?\s*(hs|[àa]\s*recharger|ne\s*fait\s*plus\s*de\s*froid|en\s*panne)/i,
+    negativeContext: /clim(atisation)?\s*(ok|recharg[eé]e|fonctionne)/i,
+    scorePenalty: 6,
+    costIndep: 220,
+    costDealer: 380,
+    alertMessage:
+      'Équipement de confort à revoir (lève-vitre ou climatisation) : prévoir ~220 € – 380 €.',
+  },
+  {
+    id: 'bodywork_scratches_dent',
+    pattern:
+      /carrosserie\s*(ray[eé]e?|ab[iî]m[eé]e?|caboss[eé]e?|enfonc[eé]e?)|rayures?|bosse|choc\s*(avant|arri[eè]re|lat[eé]ral)|pare[- ]choc\s*(cass[eé]|ab[iî]m[eé]|ray[eé])/i,
+    scorePenalty: 6,
+    costIndep: 250,
+    costDealer: 450,
+    alertMessage:
+      'Défauts esthétiques / carrosserie mentionnés : vérifiez l’absence de corrosion perforante ou de déformation de structure.',
   },
 ];
 
@@ -600,6 +752,7 @@ function detectListingRedFlags(rawNotes?: string): {
   isNonRunning: boolean;
   extraIndepCost: number;
   extraDealerCost: number;
+  matchedDefectIds: string[];
   alerts: string[];
   questions: string[];
 } {
@@ -609,6 +762,7 @@ function detectListingRedFlags(rawNotes?: string): {
       isNonRunning: false,
       extraIndepCost: 0,
       extraDealerCost: 0,
+      matchedDefectIds: [],
       alerts: [],
       questions: [],
     };
@@ -618,6 +772,7 @@ function detectListingRedFlags(rawNotes?: string): {
   let isNonRunning = false;
   let extraIndepCost = 0;
   let extraDealerCost = 0;
+  const matchedDefectIds: string[] = [];
   const alerts: string[] = [];
   const questions: string[] = [];
 
@@ -685,25 +840,20 @@ function detectListingRedFlags(rawNotes?: string): {
     );
   }
 
-  if (/d[eé]marreur/i.test(rawNotes)) {
-    scorePenalty += 14;
-    extraIndepCost += 320;
-    extraDealerCost += 520;
-    alerts.push(
-      'Panne signalée (démarreur) : empêche un essai routier normal tant que le véhicule ne démarre pas par ses propres moyens (~320 € – 520 €).'
-    );
-    questions.push(
-      'Le véhicule démarre-t-il à la poussette ou aux câbles pour permettre un essai routier ?'
-    );
-  }
-
-  if (/vitre\s*[eé]lectrique|l[eè]ve[- ]vitre/i.test(rawNotes)) {
-    scorePenalty += 5;
-    extraIndepCost += 180;
-    extraDealerCost += 300;
-    alerts.push(
-      'Défaut signalé (lève-vitre électrique) : prévoir le remplacement du mécanisme ou moteur de vitre (~180 € – 300 €).'
-    );
+  for (const rule of LISTING_DEFECT_RULES) {
+    if (rule.pattern.test(rawNotes)) {
+      if (rule.negativeContext && rule.negativeContext.test(rawNotes)) {
+        continue;
+      }
+      matchedDefectIds.push(rule.id);
+      scorePenalty += rule.scorePenalty;
+      extraIndepCost += rule.costIndep;
+      extraDealerCost += rule.costDealer;
+      alerts.push(rule.alertMessage);
+      if (rule.sellerQuestion) {
+        questions.push(rule.sellerQuestion);
+      }
+    }
   }
 
   if (
@@ -725,6 +875,7 @@ function detectListingRedFlags(rawNotes?: string): {
     isNonRunning,
     extraIndepCost,
     extraDealerCost,
+    matchedDefectIds,
     alerts,
     questions,
   };
@@ -958,9 +1109,31 @@ export function evaluateVehicle(
           mention.detail ? ` (${mention.detail})` : ''
         }.`
       );
+      if (listingFlags.matchedDefectIds.length === 0) {
+        totalIndep += 350;
+        totalDealer += 550;
+      }
     } else if (mention.statut === 'a_prevoir') {
       rawScore += 10;
+      if (listingFlags.matchedDefectIds.length === 0 && !intrinsicRisk) {
+        totalIndep += 250;
+        totalDealer += 400;
+      }
     }
+  }
+
+  if (
+    typeof listedPriceEur === 'number' &&
+    listedPriceEur > 0 &&
+    totalIndep > listedPriceEur
+  ) {
+    alerts.push(
+      `Rentabilité défavorable : le budget de remise en état estimé (${Math.round(
+        totalIndep
+      ).toLocaleString('fr-FR')} € – ${Math.round(totalDealer).toLocaleString(
+        'fr-FR'
+      )} €) dépasse le prix affiché (${listedPriceEur.toLocaleString('fr-FR')} €).`
+    );
   }
 
   const critAir = computeCritAir(extraction, sourceNotes);
