@@ -13,6 +13,7 @@ export interface CerfaAndLitigationPack {
 
 export interface FullVehicleReport {
   vehicleTitle: string;
+  hunterVehicleLabel: string;
   generatedAt: string;
   executiveSummary: string;
   listedPriceEur: number | null;
@@ -54,12 +55,30 @@ export function extractPriceFromText(rawText?: string): number | null {
   return null;
 }
 
+function formatCleanMotorLabel(
+  marque: string | null,
+  modele: string | null,
+  motorisationTexte: string | null
+): string {
+  const baseMotor = motorisationTexte ?? 'motorisation indiquée';
+  const modelClean = (modele ?? '').trim();
+  const brandClean = (marque ?? '').trim();
+  if (!modelClean) return baseMotor;
+
+  const escapedModel = modelClean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const withoutModelPrefix = baseMotor
+    .replace(new RegExp(`^(?:${brandClean}\\s+)?${escapedModel}\\s*[-—:]?\\s*`, 'i'), '')
+    .trim();
+
+  return withoutModelPrefix || baseMotor;
+}
+
 function buildFallbackModelVigilance(
   extraction: VehicleExtraction,
   hasTurbo: boolean
 ): ModelVigilancePoint[] {
   const label = `${extraction.marque ?? 'Ce modèle'} ${extraction.modele ?? ''}`.trim();
-  const points: ModelVigilancePoint[] = [
+  return [
     {
       titre: 'Périodicité de distribution & factures',
       detail: `Vérifiez sur facture la date et le kilométrage du dernier remplacement de distribution (courroie ou chaîne selon version) sur ${label}.`,
@@ -78,7 +97,6 @@ function buildFallbackModelVigilance(
         : 'Vérifiez la souplesse de passage des vitesses, la régularité du ralenti et l’état des amortisseurs/rotules.',
     },
   ];
-  return points;
 }
 
 export function buildFullReport(
@@ -92,7 +110,11 @@ export function buildFullReport(
 ): FullVehicleReport {
   const marque = extraction.marque ?? 'Véhicule';
   const modele = extraction.modele ?? '';
-  const motor = extraction.motorisation_texte ?? 'motorisation indiquée';
+  const motor = formatCleanMotorLabel(
+    extraction.marque,
+    extraction.modele,
+    extraction.motorisation_texte
+  );
   const mec = extraction.annee_mec
     ? extraction.mois_mec
       ? `${String(extraction.mois_mec).padStart(2, '0')}/${extraction.annee_mec}`
@@ -105,6 +127,7 @@ export function buildFullReport(
 
   const vehicleTitle = `${marque} ${modele} — ${motor} (${mec}, ${kmText})`.trim();
   const shortVehicleLabel = `${marque} ${modele} (${mec}, ${kmText})`.trim();
+  const hunterVehicleLabel = `${marque} ${modele} (${extraction.annee_mec ?? mec}, ${kmText})`.trim();
 
   const displayedScore =
     typeof scoreOverride === 'number' ? scoreOverride : evaluation.scoreRisque;
@@ -373,6 +396,7 @@ Veuillez agréer, Madame, Monsieur, l’expression de mes salutations distingué
 
   return {
     vehicleTitle,
+    hunterVehicleLabel,
     generatedAt: new Date().toISOString(),
     executiveSummary,
     listedPriceEur,

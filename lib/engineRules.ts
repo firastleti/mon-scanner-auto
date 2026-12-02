@@ -836,7 +836,9 @@ export function computeCritAir(
     };
   }
 
-  if (extraction.norme_euro) {
+  const explicitEuroInNotes = rawNotes ? /\beuro\s*[1-6]\b/i.test(rawNotes) : false;
+
+  if (extraction.norme_euro && (explicitEuroInNotes || !rawNotes)) {
     const euroMatch = extraction.norme_euro.match(/euro\s*([1-6])/i);
     if (euroMatch) {
       const euroNum = Number(euroMatch[1]);

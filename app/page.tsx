@@ -371,7 +371,7 @@ export default function HomePage() {
   useEffect(() => {
     if (!fullReport) return;
     setSimulatedDiscount(fullReport.negotiationAdvice.suggestedDiscountLow);
-    setHunterVehicle((prev) => (prev.trim() ? prev : fullReport.vehicleTitle));
+    setHunterVehicle((prev) => (prev.trim() ? prev : fullReport.hunterVehicleLabel));
   }, [fullReport?.vehicleTitle]);
 
   const visitStorageKey = useMemo(() => {
@@ -798,7 +798,9 @@ export default function HomePage() {
 
     try {
       const hint =
-        hunterVehicle.trim() || fullReport?.vehicleTitle || extraNotes.trim();
+        hunterVehicle.trim() ||
+        fullReport?.hunterVehicleLabel ||
+        extraNotes.trim();
       const res = await fetch('/api/magic-link', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
