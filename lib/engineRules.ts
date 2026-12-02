@@ -1129,6 +1129,9 @@ export function evaluateVehicle(
     ? extraction.entretien_mentions
     : [];
   const defautsUtac = Array.isArray(extraction.defauts_utac) ? extraction.defauts_utac : [];
+  const freeTextDefects = Array.isArray(extraction.defauts_texte_libre)
+    ? extraction.defauts_texte_libre
+    : [];
 
   const combinedEngineText = `${extraction.marque ?? ''} ${extraction.modele ?? ''} ${
     extraction.motorisation_texte ?? ''
@@ -1145,7 +1148,8 @@ export function evaluateVehicle(
   const hasKm = typeof extraction.kilometrage_km === 'number' && extraction.kilometrage_km > 0;
   const hasReadingsOrDefects =
     (Array.isArray(extraction.releves_kilometrage) && extraction.releves_kilometrage.length > 0) ||
-    defautsUtac.length > 0;
+    defautsUtac.length > 0 ||
+    freeTextDefects.length > 0;
 
   const listingFlags = detectListingRedFlags(sourceNotes, extraction.annee_mec);
   const priceCheck = evaluatePriceConsistency(extraction, listedPriceEur);
@@ -1349,6 +1353,34 @@ export function evaluateVehicle(
 
   const declaredDefectsSummary = [...listingFlags.declaredDefectsSummary];
 
+  for (const item of freeTextDefects) {
+    const intituleLower = (item.intitule ?? '').toLowerCase();
+    const alreadyCoveredByRule =
+      (/batt?erie/i.test(intituleLower) && listingFlags.matchedDefectIds.includes('battery_issue')) ||
+      (/vitre|l[eè]ve/i.test(intituleLower) &&
+        listingFlags.matchedDefectIds.includes('window_regulator')) ||
+      (/clim/i.test(intituleLower) && listingFlags.matchedDefectIds.includes('ac_issue')) ||
+      (/gan[gt]s?/i.test(intituleLower) && listingFlags.matchedDefectIds.includes('glovebox_latch'));
+
+    if (alreadyCoveredByRule || !item.intitule?.trim()) {
+      continue;
+    }
+
+    const penalty =
+      item.gravite_estimee === 'elevee' ? 20 : item.gravite_estimee === 'moyenne' ? 10 : 4;
+    rawScore += penalty;
+    const indepVal = Math.max(0, Number(item.cout_indep_estime) || 0);
+    const dealerVal = Math.max(indepVal, Number(item.cout_concession_estime) || indepVal);
+    totalIndep += indepVal;
+    totalDealer += dealerVal;
+    declaredDefectsSummary.push(item.intitule.trim());
+    alerts.push(
+      `Défaut relevé dans l’annonce (${item.intitule.trim()}) : estimation ~${indepVal.toLocaleString(
+        'fr-FR'
+      )} € – ${dealerVal.toLocaleString('fr-FR')} €.`
+    );
+  }
+
   for (const mention of entretienMentions) {
     const detailLower = (mention.detail ?? '').toLowerCase();
     const isRoutineService = /vidange|filtres?|essuie[- ]glace|ampoule|balais/i.test(detailLower);
@@ -1368,7 +1400,7 @@ export function evaluateVehicle(
       const label = mention.detail ? `${mention.element} (${mention.detail})` : mention.element;
       declaredDefectsSummary.push(label);
       alerts.push(`Défaut signalé sur l’élément : ${label}.`);
-      if (listingFlags.matchedDefectIds.length === 0) {
+      if (listingFlags.matchedDefectIds.length === 0 && freeTextDefects.length === 0) {
         totalIndep += 350;
         totalDealer += 550;
       }
@@ -1379,7 +1411,11 @@ export function evaluateVehicle(
         totalDealer += 180;
       } else {
         rawScore += 10;
-        if (listingFlags.matchedDefectIds.length === 0 && !intrinsicRisk) {
+        if (
+          listingFlags.matchedDefectIds.length === 0 &&
+          freeTextDefects.length === 0 &&
+          !intrinsicRisk
+        ) {
           totalIndep += 250;
           totalDealer += 400;
         }

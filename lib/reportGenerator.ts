@@ -1,4 +1,4 @@
-import type { VehicleExtraction } from './geminiExtractor';
+import type { ModelVigilancePoint, VehicleExtraction } from './geminiExtractor';
 import type { EngineEvaluationResult } from './engineRules';
 
 export type SellerMessageTone = 'courtois' | 'technique' | 'negotiation';
@@ -21,6 +21,7 @@ export interface FullVehicleReport {
   residualFloorEur: number;
   truePurchaseCostLow: number | null;
   truePurchaseCostHigh: number | null;
+  modelVigilancePoints: ModelVigilancePoint[];
   negotiationAdvice: {
     suggestedDiscountLow: number;
     suggestedDiscountHigh: number;
@@ -51,6 +52,33 @@ export function extractPriceFromText(rawText?: string): number | null {
     }
   }
   return null;
+}
+
+function buildFallbackModelVigilance(
+  extraction: VehicleExtraction,
+  hasTurbo: boolean
+): ModelVigilancePoint[] {
+  const label = `${extraction.marque ?? 'Ce modèle'} ${extraction.modele ?? ''}`.trim();
+  const points: ModelVigilancePoint[] = [
+    {
+      titre: 'Périodicité de distribution & factures',
+      detail: `Vérifiez sur facture la date et le kilométrage du dernier remplacement de distribution (courroie ou chaîne selon version) sur ${label}.`,
+    },
+    {
+      titre: 'Corrosion structurelle & châssis',
+      detail:
+        'Inspectez les bas de caisse, passages de roues, plancher et points de cric pour écarter toute corrosion perforante.',
+    },
+    {
+      titre: hasTurbo
+        ? 'Suralimentation, dépollution & injection'
+        : 'Allumage, boîte de vitesses & liaisons au sol',
+      detail: hasTurbo
+        ? 'Contrôlez l’absence de jeu/sifflement turbo, l’état de la ligne d’échappement/dépollution et la régularité des vidanges.'
+        : 'Vérifiez la souplesse de passage des vitesses, la régularité du ralenti et l’état des amortisseurs/rotules.',
+    },
+  ];
+  return points;
 }
 
 export function buildFullReport(
@@ -137,6 +165,17 @@ export function buildFullReport(
     isCappedAtResidualFloor =
       targetPriceLow === residualFloorEur && targetPriceHigh === residualFloorEur;
   }
+
+  const aiPoints = Array.isArray(extraction.points_vigilance_modele)
+    ? extraction.points_vigilance_modele.filter(
+        (p) => p && typeof p.titre === 'string' && typeof p.detail === 'string'
+      )
+    : [];
+
+  const modelVigilancePoints =
+    aiPoints.length >= 2
+      ? aiPoints.slice(0, 3)
+      : buildFallbackModelVigilance(extraction, evaluation.hasTurboOrForcedInduction);
 
   const executiveSummary = hasVinCriticalDefect
     ? `ALERTE BLOQUANTE (score ${displayedScore}/100) : une non-concordance du numéro de série (VIN) a été relevée. N’achetez pas ce véhicule tant que l’identification officielle n’est pas éclaircie (risque de véhicule maquillé ou litige administratif grave).`
@@ -342,6 +381,7 @@ Veuillez agréer, Madame, Monsieur, l’expression de mes salutations distingué
     residualFloorEur,
     truePurchaseCostLow,
     truePurchaseCostHigh,
+    modelVigilancePoints,
     negotiationAdvice: {
       suggestedDiscountLow,
       suggestedDiscountHigh,

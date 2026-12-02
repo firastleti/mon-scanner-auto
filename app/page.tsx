@@ -50,6 +50,20 @@ const DEMO_SCENARIO: {
       },
     ],
     defauts_utac: [],
+    points_vigilance_modele: [
+      {
+        titre: 'Courroie de distribution humide (EB2)',
+        detail: 'Vérifier l’aspect de la courroie via le bouchon d’huile et les factures d’entretien rapproché.',
+      },
+      {
+        titre: 'Pression d’huile & crépine',
+        detail: 'Contrôler qu’aucun voyant ou message de pression d’huile n’est apparu lors de l’essai.',
+      },
+      {
+        titre: 'Suivi CT & kilométrage',
+        detail: 'Croiser les relevés kilométriques avec le rapport Histovec officiel.',
+      },
+    ],
     confidence: {
       motorisation: 'high',
       cnit: 'high',
@@ -1025,14 +1039,21 @@ export default function HomePage() {
     addSectionTitle('2. Stratégie de négociation');
     addParagraph(fullReport.negotiationAdvice.argumentSummary);
 
+    if (fullReport.modelVigilancePoints.length > 0) {
+      addSectionTitle('3. Points de vigilance spécifiques au modèle');
+      for (const pt of fullReport.modelVigilancePoints) {
+        addParagraph(`• ${pt.titre} : ${pt.detail}`);
+      }
+    }
+
     if (evaluation.alerts.length > 0) {
-      addSectionTitle('3. Points d’attention détectés');
+      addSectionTitle('4. Points d’attention détectés sur l’annonce');
       for (const alert of evaluation.alerts) {
         addParagraph(`• ${alert}`);
       }
     }
 
-    addSectionTitle('4. Check-list terrain (à cocher devant le véhicule)');
+    addSectionTitle('5. Check-list terrain (à cocher devant le véhicule)');
     fullReport.inspectionChecklist.forEach((item, idx) => {
       const st = checklistStates[idx];
       const prefix =
@@ -1050,10 +1071,10 @@ export default function HomePage() {
       addParagraph(`Notes de visite : ${fieldNote.trim()}`, 9, true);
     }
 
-    addSectionTitle('5. Message vendeur sélectionné');
+    addSectionTitle('6. Message vendeur sélectionné');
     addParagraph(fullReport.sellerMessages[messageTone]);
 
-    addSectionTitle('6. Pack Achat Serein — Démarches, Anti-fraude & Attestation');
+    addSectionTitle('7. Pack Achat Serein — Démarches, Anti-fraude & Attestation');
     for (let i = 0; i < fullReport.cerfaAndLitigationPack.cessionAndRegistrationSteps.length; i++) {
       addParagraph(
         `${i + 1}. ${fullReport.cerfaAndLitigationPack.cessionAndRegistrationSteps[i]}`
@@ -1069,7 +1090,7 @@ export default function HomePage() {
 
     doc.addPage();
     y = 18;
-    addSectionTitle('7. Modèle de Lettre Recommandée (LRAR — Litige / Vice caché)');
+    addSectionTitle('8. Modèle de Lettre Recommandée (LRAR — Litige / Vice caché)');
     addParagraph(fullReport.cerfaAndLitigationPack.registeredMailTemplate, 9, false);
     y += 3;
     addParagraph(fullReport.cerfaAndLitigationPack.litigationInformativeNote, 8.2, false);
@@ -1506,7 +1527,7 @@ export default function HomePage() {
                       Inclus dans votre rapport complet :
                     </p>
                     <ul className="list-disc list-inside text-xs text-slate-200 space-y-1">
-                      <li>Budget réel & prix cible recommandé avec simulateur de négociation</li>
+                      <li>3 points de vigilance spécifiques au modèle, budget réel & prix cible recommandé</li>
                       <li>Check-list interactive sur place, messages vendeur contextualisés & Pack Achat Serein (Cerfa, anti-fraude, attestation, LRAR)</li>
                     </ul>
                   </div>
@@ -1708,6 +1729,21 @@ export default function HomePage() {
                         )}
                       </div>
                     </div>
+
+                    {fullReport.modelVigilancePoints.length > 0 && (
+                      <div className="rounded-lg bg-slate-950 p-3 border border-emerald-800/40 text-xs space-y-2 print:bg-slate-100 print:border-slate-300">
+                        <p className="font-semibold text-emerald-300 print:text-black">
+                          Points de vigilance spécifiques au modèle ({fullReport.vehicleTitle})
+                        </p>
+                        <ul className="space-y-1.5 text-slate-200 print:text-black">
+                          {fullReport.modelVigilancePoints.map((pt, idx) => (
+                            <li key={idx} className="leading-relaxed">
+                              <strong>• {pt.titre} :</strong> {pt.detail}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
 
                     {evaluation.matchedEngine && (
                       <div className="rounded-lg bg-slate-950 p-3 border border-slate-800 text-xs space-y-2 print:bg-slate-100 print:border-slate-300">
