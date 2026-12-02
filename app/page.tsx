@@ -298,6 +298,18 @@ export default function HomePage() {
     return extractPriceFromText(extraNotes);
   }, [listedPriceInput, extraNotes]);
 
+  const missingFreeDescription = useMemo(() => {
+    if (result || !extraNotes.trim()) return false;
+    const hasCriteriaBlock =
+      /marque/i.test(extraNotes) &&
+      /mod[eè]le/i.test(extraNotes) &&
+      /kilom[eé]trage/i.test(extraNotes);
+    if (!hasCriteriaBlock) return false;
+    const afterPermis = extraNotes.split(/avec\s*permis|sans\s*permis/i)[1]?.trim() ?? '';
+    const beforeMarque = extraNotes.split(/\bmarque\b/i)[0]?.trim() ?? '';
+    return beforeMarque.length < 15 && afterPermis.length < 15;
+  }, [extraNotes, result]);
+
   const totalPrice = useMemo(() => {
     const base = 19.9;
     const bump = includeCerfaBump ? 9.9 : 0;
@@ -327,6 +339,7 @@ export default function HomePage() {
   useEffect(() => {
     if (!fullReport) return;
     setSimulatedDiscount(fullReport.negotiationAdvice.suggestedDiscountIndep);
+    setHunterVehicle((prev) => (prev.trim() ? prev : fullReport.vehicleTitle));
   }, [fullReport]);
 
   const visitStorageKey = useMemo(() => {
@@ -436,6 +449,17 @@ export default function HomePage() {
     return 'FAVORABLE';
   }, [evaluation, effectiveScoreRisque, defectCount]);
 
+  const hasOfficialDocData = useMemo(() => {
+    return Boolean(
+      result &&
+        (result.kind === 'pdf' ||
+          extraction?.vin ||
+          extraction?.cnit ||
+          (extraction?.releves_kilometrage && extraction.releves_kilometrage.length > 0) ||
+          (extraction?.defauts_utac && extraction.defauts_utac.length > 0))
+    );
+  }, [result, extraction]);
+
   const confidenceMeter = useMemo(() => {
     if (!evaluation) return null;
     if (evaluation.incompleteData) {
@@ -452,15 +476,6 @@ export default function HomePage() {
         barClass: 'bg-indigo-400',
       };
     }
-
-    const hasOfficialDocData = Boolean(
-      result &&
-        (result.kind === 'pdf' ||
-          extraction?.vin ||
-          extraction?.cnit ||
-          (extraction?.releves_kilometrage && extraction.releves_kilometrage.length > 0) ||
-          (extraction?.defauts_utac && extraction.defauts_utac.length > 0))
-    );
 
     if (hasOfficialDocData) {
       return {
@@ -484,7 +499,7 @@ export default function HomePage() {
       label: 'Confiance : 35 % — Texte seul (ajoutez CT + Histovec pour atteindre 85 %+)',
       barClass: 'bg-amber-400',
     };
-  }, [evaluation, extraction, isDemoMode, result]);
+  }, [evaluation, hasOfficialDocData, isDemoMode, result]);
 
   const trueCostDisplay = useMemo(() => {
     if (
@@ -591,6 +606,7 @@ export default function HomePage() {
     setExpandLetter(false);
     setActiveTab('diagnostic');
     setShareFeedback(null);
+    setMagicUrl(null);
     if (!restoredAccess) {
       setIsUnlocked(false);
     }
@@ -650,6 +666,7 @@ export default function HomePage() {
 
   async function handleAnalyze() {
     resetAnalysisStates();
+    setHunterVehicle('');
     setSellerProfile(detectProSellerFromText(extraNotes) ? 'pro' : 'particulier');
     setLoadingAi(true);
 
@@ -721,6 +738,7 @@ export default function HomePage() {
     resetAnalysisStates();
     setResult(null);
     setIsDemoMode(true);
+    setHunterVehicle('');
     setSellerProfile('particulier');
     setExtraNotes(DEMO_SCENARIO.notes);
     setListedPriceInput(DEMO_SCENARIO.priceEur);
@@ -747,7 +765,8 @@ export default function HomePage() {
     setLoadingMagic(true);
 
     try {
-      const hint = hunterVehicle.trim() || extraNotes.trim();
+      const hint =
+        hunterVehicle.trim() || fullReport?.vehicleTitle || extraNotes.trim();
       const res = await fetch('/api/magic-link', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -949,13 +968,22 @@ export default function HomePage() {
 
     addSectionTitle('1. Synthèse & Budget prévisionnel');
     addParagraph(fullReport.executiveSummary);
-    addParagraph(
-      `Travaux préventifs indicatifs : ${evaluation.estimatedRepairCost.independant.toLocaleString(
-        'fr-FR'
-      )} € (garagiste indépendant) à ${evaluation.estimatedRepairCost.concession.toLocaleString(
-        'fr-FR'
-      )} € (concession), hors casse moteur ou turbo.`
-    );
+    if (
+      evaluation.estimatedRepairCost.independant > 0 ||
+      evaluation.estimatedRepairCost.concession > 0
+    ) {
+      addParagraph(
+        `Travaux préventifs indicatifs : ${evaluation.estimatedRepairCost.independant.toLocaleString(
+          'fr-FR'
+        )} € (garagiste indépendant) à ${evaluation.estimatedRepairCost.concession.toLocaleString(
+          'fr-FR'
+        )} € (concession), hors casse moteur ou turbo.`
+      );
+    } else {
+      addParagraph(
+        'Travaux préventifs indicatifs : aucun défaut chiffré automatiquement (à budgéter selon l’essai routier et les factures d’entretien).'
+      );
+    }
 
     if (
       fullReport.listedPriceEur !== null &&
@@ -1053,6 +1081,12 @@ export default function HomePage() {
     effectiveVerdict === 'FAVORABLE' &&
     effectiveScoreRisque < 30;
 
+  const hasEstimatedRepairCost = Boolean(
+    evaluation &&
+      (evaluation.estimatedRepairCost.independant > 0 ||
+        evaluation.estimatedRepairCost.concession > 0)
+  );
+
   const roiAnchorText = !fullReport
     ? ''
     : isLowRiskHealthy
@@ -1066,7 +1100,7 @@ export default function HomePage() {
   const isPassActive = isUnlocked || restoredAccess;
 
   return (
-    <main className="min-h-screen bg-slate-950 text-slate-100 p-4 sm:p-6 pb-28 flex flex-col items-center justify-center print:bg-white print:text-black print:p-0">
+    <main className="min-h-screen bg-slate-950 text-slate-100 p-4 sm:p-6 pb-24 sm:pb-8 flex flex-col items-center justify-center print:bg-white print:text-black print:p-0">
       <div className="w-full max-w-2xl rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:p-6 space-y-5 print:border-0 print:bg-white print:max-w-none print:p-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 print:hidden">
           <div>
@@ -1209,11 +1243,18 @@ export default function HomePage() {
                     resetAnalysisStates();
                     setExtraNotes('');
                     setListedPriceInput('');
+                    setHunterVehicle('');
                   }}
                   className="underline hover:text-white ml-2 shrink-0 cursor-pointer"
                 >
                   Effacer
                 </button>
+              </div>
+            )}
+
+            {missingFreeDescription && (
+              <div className="rounded-lg bg-amber-950/40 border border-amber-700/50 px-3 py-2 text-xs text-amber-200 print:hidden">
+                💡 Astuce Leboncoin : vous semblez n’avoir collé que le tableau « Critères ». Pensez à copier aussi le texte de « Description » du vendeur pour détecter d’éventuelles pannes ou travaux mentionnés.
               </div>
             )}
 
@@ -1354,7 +1395,9 @@ export default function HomePage() {
                     <p className="text-xs text-slate-400">Niveau de coût potentiel</p>
                     <p className="mt-1 font-semibold">{evaluation.costTierLabel}</p>
                     <p className="text-[11px] text-slate-400 mt-1">
-                      Montant détaillé (indépendant vs concession) inclus dans le rapport complet.
+                      {hasEstimatedRepairCost
+                        ? 'Montant détaillé (indépendant vs concession) inclus dans le rapport complet.'
+                        : 'Aucun défaut chiffré automatiquement ; à affiner selon l’essai et les factures.'}
                     </p>
                   </div>
 
@@ -1437,8 +1480,17 @@ export default function HomePage() {
                       ))}
                     </ul>
                     <div className="text-xs text-slate-400 blur-[5px] select-none pt-1">
-                      • Estimation détaillée indépendant / concession et calcul du prix cible recommandé...
-                      <br />• 3 modèles de messages vendeur (courtois, technique, négociation) et check-list interactive sur place.
+                      {hasEstimatedRepairCost ? (
+                        <>
+                          • Estimation détaillée indépendant / concession et calcul du prix cible recommandé...
+                          <br />• 3 modèles de messages vendeur (courtois, technique, négociation) et check-list interactive sur place.
+                        </>
+                      ) : (
+                        <>
+                          • Check-list d’inspection complète point par point et simulateur de négociation interactif...
+                          <br />• 3 modèles de messages vendeur prêts à envoyer et export PDF complet du dossier.
+                        </>
+                      )}
                     </div>
                   </div>
 
@@ -1551,6 +1603,7 @@ export default function HomePage() {
                         setResult(null);
                         setExtraNotes('');
                         setListedPriceInput('');
+                        setHunterVehicle('');
                         resetAnalysisStates();
                       }}
                       className="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 cursor-pointer"
@@ -1621,12 +1674,23 @@ export default function HomePage() {
                         <p className="text-xs text-slate-400 print:text-slate-700">
                           Travaux préventifs estimés
                         </p>
-                        <p className="mt-1 font-semibold">
-                          Indépendant : {evaluation.estimatedRepairCost.independant.toLocaleString('fr-FR')} €
-                        </p>
-                        <p className="text-xs text-slate-300 print:text-black">
-                          Concession : {evaluation.estimatedRepairCost.concession.toLocaleString('fr-FR')} €
-                        </p>
+                        {hasEstimatedRepairCost ? (
+                          <>
+                            <p className="mt-1 font-semibold">
+                              Indépendant : {evaluation.estimatedRepairCost.independant.toLocaleString('fr-FR')} €
+                            </p>
+                            <p className="text-xs text-slate-300 print:text-black">
+                              Concession : {evaluation.estimatedRepairCost.concession.toLocaleString('fr-FR')} €
+                            </p>
+                          </>
+                        ) : (
+                          <>
+                            <p className="mt-1 font-semibold">Aucun défaut chiffré</p>
+                            <p className="text-xs text-slate-400 mt-0.5 print:text-slate-700">
+                              À budgéter selon l’essai routier et les factures d’entretien.
+                            </p>
+                          </>
+                        )}
                       </div>
 
                       <div className="rounded-lg bg-slate-950 p-3 border border-slate-800 print:bg-slate-100 print:border-slate-300">
@@ -2155,7 +2219,7 @@ export default function HomePage() {
           </div>
         )}
 
-        {evaluation && !isPassActive && (
+        {evaluation && !hasOfficialDocData && (
           <form
             onSubmit={handleGenerateMagicLink}
             className="rounded-xl bg-slate-950 border border-slate-800 p-4 space-y-3 print:hidden"
@@ -2165,7 +2229,9 @@ export default function HomePage() {
                 Chasseur de CT — Revenir quand le vendeur répond
               </p>
               <p className="text-xs text-slate-400 mt-0.5">
-                Pas encore le rapport Histovec ou le contrôle technique ? Recevez un lien par email (avec un message vendeur prêt à copier) pour relancer l’analyse dès réception.
+                {isPassActive
+                  ? 'Pas encore le rapport Histovec ou le contrôle technique ? Recevez un lien par email (avec votre Pass 30 jours conservé) pour ajouter le document dès réception.'
+                  : 'Pas encore le rapport Histovec ou le contrôle technique ? Recevez un lien par email (avec un message vendeur prêt à copier) pour relancer l’analyse dès réception.'}
               </p>
               <p className="text-[11px] text-slate-500 mt-1">
                 🔒 Votre adresse e-mail et le rappel du véhicule servent uniquement à vous envoyer le lien de reprise et ne sont pas utilisés à d’autres fins.
@@ -2254,7 +2320,7 @@ export default function HomePage() {
 
       {evaluation && !isUnlocked && fullReport && (
         <div className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-slate-950/95 border-t border-slate-800 px-4 py-2.5 flex items-center justify-between gap-3 print:hidden">
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <p className="text-[11px] text-slate-400 truncate">Pass 30 jours</p>
             <p className="text-sm font-bold text-white">{totalPrice} €</p>
           </div>
@@ -2268,40 +2334,39 @@ export default function HomePage() {
       )}
 
       {evaluation && isUnlocked && fullReport && (
-        <div className="fixed bottom-0 inset-x-0 z-30 bg-slate-950/95 backdrop-blur border-t border-slate-800 px-4 py-2.5 print:hidden">
-          <div className="max-w-2xl mx-auto flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-slate-100 truncate">
-                {fullReport.vehicleTitle}
-              </p>
-              <p className="text-[11px] text-slate-400">
-                Score :{' '}
-                <strong>
-                  {evaluation.incompleteData ? 'À compléter' : `${effectiveScoreRisque}/100`}
-                </strong>
-              </p>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleDownloadPdf}
-                className="rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold px-3 py-1.5 text-xs transition cursor-pointer"
-              >
-                PDF
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setResult(null);
-                  setExtraNotes('');
-                  setListedPriceInput('');
-                  resetAnalysisStates();
-                }}
-                className="rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 font-semibold px-3 py-1.5 text-xs transition cursor-pointer"
-              >
-                + Autre
-              </button>
-            </div>
+        <div className="sm:hidden fixed bottom-0 inset-x-0 z-30 bg-slate-950/95 backdrop-blur border-t border-slate-800 px-4 py-2.5 flex items-center justify-between gap-3 print:hidden">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold text-slate-100 truncate">
+              {fullReport.vehicleTitle}
+            </p>
+            <p className="text-[11px] text-slate-400">
+              Score :{' '}
+              <strong>
+                {evaluation.incompleteData ? 'À compléter' : `${effectiveScoreRisque}/100`}
+              </strong>
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleDownloadPdf}
+              className="rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold px-3 py-1.5 text-xs transition cursor-pointer"
+            >
+              PDF
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setResult(null);
+                setExtraNotes('');
+                setListedPriceInput('');
+                setHunterVehicle('');
+                resetAnalysisStates();
+              }}
+              className="rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 font-semibold px-3 py-1.5 text-xs transition cursor-pointer"
+            >
+              + Autre
+            </button>
           </div>
         </div>
       )}
