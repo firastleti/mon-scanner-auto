@@ -50,7 +50,8 @@ export function buildFullReport(
   extraction: VehicleExtraction,
   evaluation: EngineEvaluationResult,
   sourceNotes?: string,
-  manualPriceEur?: number | null
+  manualPriceEur?: number | null,
+  scoreOverride?: number
 ): FullVehicleReport {
   const marque = extraction.marque ?? 'Véhicule';
   const modele = extraction.modele ?? '';
@@ -68,6 +69,18 @@ export function buildFullReport(
   const vehicleTitle = `${marque} ${modele} — ${motor} (${mec}, ${kmText})`.trim();
   const shortVehicleLabel = `${marque} ${modele} (${mec}, ${kmText})`.trim();
 
+  const displayedScore =
+    typeof scoreOverride === 'number' ? scoreOverride : evaluation.scoreRisque;
+
+  const effectiveVerdict =
+    evaluation.incompleteData
+      ? 'DONNEES_INCOMPLETES'
+      : displayedScore >= 60
+        ? 'RISQUE_ELEVE'
+        : displayedScore >= 30 || evaluation.alerts.length > 0
+          ? 'VIGILANCE'
+          : 'FAVORABLE';
+
   const listedPriceEur =
     typeof manualPriceEur === 'number' && manualPriceEur > 0
       ? manualPriceEur
@@ -82,15 +95,15 @@ export function buildFullReport(
     listedPriceEur !== null ? listedPriceEur + suggestedDiscountDealer : null;
 
   const executiveSummary =
-    evaluation.verdict === 'DONNEES_INCOMPLETES'
+    effectiveVerdict === 'DONNEES_INCOMPLETES'
       ? `Données trop partielles pour poser un diagnostic fiable. Ajoutez la motorisation, la date de mise en circulation, le kilométrage ou un document (carte grise, contrôle technique, Histovec) pour affiner l’analyse.`
-      : evaluation.verdict === 'RISQUE_ELEVE'
-        ? `Dossier à fort niveau de vigilance (score ${evaluation.scoreRisque}/100). Des éléments techniques ou documentaires nécessitent une vérification stricte des preuves d’entretien et une marge de négociation avant tout engagement.`
-        : evaluation.verdict === 'VIGILANCE'
+      : effectiveVerdict === 'RISQUE_ELEVE'
+        ? `Dossier à fort niveau de vigilance (score ${displayedScore}/100). Des éléments techniques ou documentaires nécessitent une vérification stricte des preuves d’entretien et une marge de négociation avant tout engagement.`
+        : effectiveVerdict === 'VIGILANCE'
           ? suggestedDiscountIndep > 0
-            ? `Dossier nécessitant de la vigilance (score ${evaluation.scoreRisque}/100). Le véhicule présente des points à contrôler ou à chiffrer avant achat, particulièrement sur la remise à niveau estimée.`
-            : `Dossier nécessitant de la vigilance (score ${evaluation.scoreRisque}/100). Vérifiez attentivement les points d’attention administratifs, l’historique d’entretien et l’état général lors de la visite.`
-          : `Dossier globalement favorable (score ${evaluation.scoreRisque}/100) sur les éléments analysés, sous réserve de vérifier les documents officiels et l’historique d’entretien.`;
+            ? `Dossier nécessitant de la vigilance (score ${displayedScore}/100). Le véhicule présente des points à contrôler ou à chiffrer avant achat, particulièrement sur la remise à niveau estimée.`
+            : `Dossier nécessitant de la vigilance (score ${displayedScore}/100). Vérifiez attentivement les points d’attention administratifs, l’historique d’entretien et l’état général lors de la visite.`
+          : `Dossier globalement favorable (score ${displayedScore}/100) sur les éléments analysés, sous réserve de vérifier les documents officiels et l’historique d’entretien.`;
 
   const repairScopeDetail =
     suggestedDiscountIndep > 0

@@ -282,10 +282,25 @@ export default function HomePage() {
     return (base + bump).toFixed(2).replace('.', ',');
   }, [includeCerfaBump]);
 
+  const defectCount = useMemo(() => {
+    return Object.values(checklistStates).filter((s) => s === 'defect').length;
+  }, [checklistStates]);
+
+  const effectiveScoreRisque = useMemo(() => {
+    if (!evaluation || evaluation.incompleteData) return 0;
+    return Math.min(100, evaluation.scoreRisque + defectCount * 10);
+  }, [evaluation, defectCount]);
+
   const fullReport: FullVehicleReport | null = useMemo(() => {
     if (!extraction || !evaluation) return null;
-    return buildFullReport(extraction, evaluation, extraNotes, parsedManualPrice);
-  }, [extraction, evaluation, extraNotes, parsedManualPrice]);
+    return buildFullReport(
+      extraction,
+      evaluation,
+      extraNotes,
+      parsedManualPrice,
+      effectiveScoreRisque
+    );
+  }, [extraction, evaluation, extraNotes, parsedManualPrice, effectiveScoreRisque]);
 
   useEffect(() => {
     if (!fullReport) return;
@@ -350,7 +365,6 @@ export default function HomePage() {
     const total = fullReport?.inspectionChecklist.length ?? 0;
     const values = Object.values(checklistStates);
     const okCount = values.filter((s) => s === 'ok').length;
-    const defectCount = values.filter((s) => s === 'defect').length;
     const verifyCount = values.filter((s) => s === 'verify').length;
     const completed = okCount + defectCount + verifyCount;
     const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
@@ -388,22 +402,17 @@ export default function HomePage() {
       verdictClass,
       barClass,
     };
-  }, [fullReport, checklistStates]);
-
-  const effectiveScoreRisque = useMemo(() => {
-    if (!evaluation || evaluation.incompleteData) return 0;
-    return Math.min(100, evaluation.scoreRisque + checklistSummary.defectCount * 10);
-  }, [evaluation, checklistSummary.defectCount]);
+  }, [fullReport, checklistStates, defectCount]);
 
   const effectiveVerdict = useMemo((): EngineEvaluationResult['verdict'] => {
     if (!evaluation) return 'FAVORABLE';
     if (evaluation.incompleteData) return 'DONNEES_INCOMPLETES';
     if (effectiveScoreRisque >= 60) return 'RISQUE_ELEVE';
-    if (effectiveScoreRisque >= 30 || evaluation.alerts.length > 0 || checklistSummary.defectCount > 0) {
+    if (effectiveScoreRisque >= 30 || evaluation.alerts.length > 0 || defectCount > 0) {
       return 'VIGILANCE';
     }
     return 'FAVORABLE';
-  }, [evaluation, effectiveScoreRisque, checklistSummary.defectCount]);
+  }, [evaluation, effectiveScoreRisque, defectCount]);
 
   const confidenceMeter = useMemo(() => {
     if (!evaluation) return null;
@@ -465,7 +474,11 @@ export default function HomePage() {
       500,
       fullReport.listedPriceEur - fullReport.negotiationAdvice.suggestedDiscountIndep
     );
-    return { low, high };
+    const isCappedAtFloor = low === high;
+    const displayText = isCappedAtFloor
+      ? `${high.toLocaleString('fr-FR')} € max (remise > prix affiché)`
+      : `${low.toLocaleString('fr-FR')} € – ${high.toLocaleString('fr-FR')} €`;
+    return { low, high, isCappedAtFloor, displayText };
   }, [fullReport]);
 
   const maxSimulatedDiscount = useMemo(() => {
@@ -898,9 +911,7 @@ export default function HomePage() {
           'fr-FR'
         )} € à ${fullReport.truePurchaseCostDealer.toLocaleString(
           'fr-FR'
-        )} € | Prix cible recommandé : ${targetPriceRange.low.toLocaleString(
-          'fr-FR'
-        )} € - ${targetPriceRange.high.toLocaleString('fr-FR')} €.`,
+        )} € | Prix cible recommandé : ${targetPriceRange.displayText}.`,
         9.5,
         true
       );
@@ -1169,9 +1180,9 @@ export default function HomePage() {
                   ) : (
                     <>
                       Score de risque : <strong>{effectiveScoreRisque} / 100</strong>
-                      {checklistSummary.defectCount > 0 && (
+                      {defectCount > 0 && (
                         <span className="text-xs text-red-300 ml-1">
-                          (+{checklistSummary.defectCount * 10} terrain)
+                          (+{defectCount * 10} terrain)
                         </span>
                       )}
                     </>
@@ -1715,11 +1726,12 @@ export default function HomePage() {
                                 Prix cible recommandé
                               </p>
                               <p className="text-sm font-bold text-white print:text-black">
-                                {targetPriceRange.low.toLocaleString('fr-FR')} € –{' '}
-                                {targetPriceRange.high.toLocaleString('fr-FR')} €
+                                {targetPriceRange.displayText}
                               </p>
                               <p className="text-[11px] text-slate-400 print:text-slate-700">
-                                Prix affiché moins le budget travaux à déduire.
+                                {targetPriceRange.isCappedAtFloor
+                                  ? 'Travaux supérieurs au prix affiché : négociez au plus bas ou passez votre tour.'
+                                  : 'Prix affiché moins le budget travaux à déduire.'}
                               </p>
                             </div>
                           </div>
