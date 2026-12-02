@@ -8,6 +8,7 @@ export interface CerfaAndLitigationPack {
   paymentAntiFraudChecklist: string[];
   sellerTransparencyAttestation: string;
   registeredMailTemplate: string;
+  litigationInformativeNote: string;
 }
 
 export interface FullVehicleReport {
@@ -15,11 +16,17 @@ export interface FullVehicleReport {
   generatedAt: string;
   executiveSummary: string;
   listedPriceEur: number | null;
-  truePurchaseCostIndep: number | null;
-  truePurchaseCostDealer: number | null;
+  effectiveContractPriceEur: number | null;
+  isBudgetSegment: boolean;
+  residualFloorEur: number;
+  truePurchaseCostLow: number | null;
+  truePurchaseCostHigh: number | null;
   negotiationAdvice: {
-    suggestedDiscountIndep: number;
-    suggestedDiscountDealer: number;
+    suggestedDiscountLow: number;
+    suggestedDiscountHigh: number;
+    targetPriceLow: number | null;
+    targetPriceHigh: number | null;
+    isCappedAtResidualFloor: boolean;
     argumentSummary: string;
     repairScopeDetail: string;
   };
@@ -51,7 +58,9 @@ export function buildFullReport(
   evaluation: EngineEvaluationResult,
   sourceNotes?: string,
   manualPriceEur?: number | null,
-  scoreOverride?: number
+  scoreOverride?: number,
+  negotiatedPriceOverride?: number | null,
+  hasVinCriticalDefect?: boolean
 ): FullVehicleReport {
   const marque = extraction.marque ?? 'Véhicule';
   const modele = extraction.modele ?? '';
@@ -75,7 +84,7 @@ export function buildFullReport(
   const effectiveVerdict =
     evaluation.incompleteData
       ? 'DONNEES_INCOMPLETES'
-      : displayedScore >= 60
+      : hasVinCriticalDefect || displayedScore >= 60
         ? 'RISQUE_ELEVE'
         : displayedScore >= 30 || evaluation.alerts.length > 0
           ? 'VIGILANCE'
@@ -86,49 +95,111 @@ export function buildFullReport(
       ? manualPriceEur
       : extractPriceFromText(sourceNotes);
 
-  const suggestedDiscountIndep = evaluation.estimatedRepairCost.independant;
-  const suggestedDiscountDealer = evaluation.estimatedRepairCost.concession;
+  const effectiveContractPriceEur =
+    typeof negotiatedPriceOverride === 'number' && negotiatedPriceOverride > 0
+      ? negotiatedPriceOverride
+      : listedPriceEur;
 
-  const truePurchaseCostIndep =
-    listedPriceEur !== null ? listedPriceEur + suggestedDiscountIndep : null;
-  const truePurchaseCostDealer =
-    listedPriceEur !== null ? listedPriceEur + suggestedDiscountDealer : null;
+  const isBudgetSegment =
+    (listedPriceEur !== null && listedPriceEur < 3000) ||
+    (typeof extraction.annee_mec === 'number' && extraction.annee_mec <= 2006);
 
-  const executiveSummary =
-    effectiveVerdict === 'DONNEES_INCOMPLETES'
+  const suggestedDiscountLow = isBudgetSegment
+    ? evaluation.estimatedRepairCost.diyOrUsedParts
+    : evaluation.estimatedRepairCost.independant;
+  const suggestedDiscountHigh = isBudgetSegment
+    ? evaluation.estimatedRepairCost.independant
+    : evaluation.estimatedRepairCost.concession;
+
+  const truePurchaseCostLow =
+    listedPriceEur !== null ? listedPriceEur + suggestedDiscountLow : null;
+  const truePurchaseCostHigh =
+    listedPriceEur !== null ? listedPriceEur + suggestedDiscountHigh : null;
+
+  const residualFloorEur = evaluation.isNonRunning
+    ? 200
+    : evaluation.hasInvalidOrMissingCt
+      ? 300
+      : 450;
+
+  let targetPriceLow: number | null = null;
+  let targetPriceHigh: number | null = null;
+  let isCappedAtResidualFloor = false;
+
+  if (listedPriceEur !== null && suggestedDiscountHigh > 0) {
+    const rawHigh = listedPriceEur - Math.round(suggestedDiscountLow * 0.8);
+    const rawLow = listedPriceEur - Math.round(suggestedDiscountHigh * 0.8);
+    targetPriceHigh = Math.max(residualFloorEur, rawHigh);
+    targetPriceLow = Math.max(residualFloorEur, rawLow);
+    if (targetPriceLow > targetPriceHigh) {
+      targetPriceLow = targetPriceHigh;
+    }
+    isCappedAtResidualFloor =
+      targetPriceLow === residualFloorEur && targetPriceHigh === residualFloorEur;
+  }
+
+  const executiveSummary = hasVinCriticalDefect
+    ? `ALERTE BLOQUANTE (score ${displayedScore}/100) : une non-concordance du numéro de série (VIN) a été relevée. N’achetez pas ce véhicule tant que l’identification officielle n’est pas éclaircie (risque de véhicule maquillé ou litige administratif grave).`
+    : effectiveVerdict === 'DONNEES_INCOMPLETES'
       ? `Données trop partielles pour poser un diagnostic fiable. Ajoutez la motorisation, la date de mise en circulation, le kilométrage ou un document (carte grise, contrôle technique, Histovec) pour affiner l’analyse.`
       : effectiveVerdict === 'RISQUE_ELEVE'
         ? `Dossier à fort niveau de vigilance (score ${displayedScore}/100). Des éléments techniques ou documentaires nécessitent une vérification stricte des preuves d’entretien et une marge de négociation avant tout engagement.`
         : effectiveVerdict === 'VIGILANCE'
-          ? suggestedDiscountIndep > 0
+          ? suggestedDiscountHigh > 0
             ? `Dossier nécessitant de la vigilance (score ${displayedScore}/100). Le véhicule présente des points à contrôler ou à chiffrer avant achat, particulièrement sur la remise à niveau estimée.`
             : `Dossier nécessitant de la vigilance (score ${displayedScore}/100). Vérifiez attentivement les points d’attention administratifs, l’historique d’entretien et l’état général lors de la visite.`
           : `Dossier globalement favorable (score ${displayedScore}/100) sur les éléments analysés, sous réserve de vérifier les documents officiels et l’historique d’entretien.`;
 
+  const highChannelLabel = isBudgetSegment ? 'garagiste indépendant' : 'concession';
+  const lowChannelLabel = isBudgetSegment
+    ? 'pièces occasion / auto-réparation'
+    : 'garagiste indépendant';
+
+  const severeDamageTail = evaluation.hasTurboOrForcedInduction
+    ? 'En cas d’encrassement avancé ou de casse moteur/turbo, les frais réels peuvent être nettement supérieurs.'
+    : 'En cas d’avarie moteur interne ou de corrosion structurelle découverte au démontage, les frais réels peuvent être nettement supérieurs.';
+
   const repairScopeDetail =
-    suggestedDiscountIndep > 0
-      ? `L’estimation couvre la remise à niveau préventive (réseau indépendant : ${suggestedDiscountIndep.toLocaleString(
+    suggestedDiscountHigh > 0
+      ? `L’estimation couvre la remise à niveau préventive (${lowChannelLabel} : ${suggestedDiscountLow.toLocaleString(
           'fr-FR'
-        )} € ; concession : ${suggestedDiscountDealer.toLocaleString(
+        )} € ; ${highChannelLabel} : ${suggestedDiscountHigh.toLocaleString(
           'fr-FR'
-        )} €). En cas d’encrassement avancé ou de casse moteur/turbo, les frais réels peuvent être nettement supérieurs.`
+        )} €). ${severeDamageTail}`
       : '';
 
   const argumentSummary =
-    suggestedDiscountIndep > 0
-      ? `Visez une remise ou prise en charge entre ${suggestedDiscountIndep.toLocaleString(
-          'fr-FR'
-        )} € (indépendant) et ${suggestedDiscountDealer.toLocaleString(
-          'fr-FR'
-        )} € (concession) pour couvrir les travaux préventifs à venir et sécuriser votre budget.`
+    suggestedDiscountHigh > 0
+      ? isBudgetSegment && listedPriceEur !== null && listedPriceEur <= 1500
+        ? `À ${listedPriceEur.toLocaleString(
+            'fr-FR'
+          )} €, le tarif tient déjà compte de l’âge du véhicule, mais vous pouvez viser une baisse de ${suggestedDiscountLow.toLocaleString(
+            'fr-FR'
+          )} € à ${suggestedDiscountHigh.toLocaleString(
+            'fr-FR'
+          )} € (sans descendre sous la valeur plancher d’un véhicule roulant ~${residualFloorEur} €) pour couvrir les pièces à remplacer.`
+        : `Visez une remise ou prise en charge entre ${suggestedDiscountLow.toLocaleString(
+            'fr-FR'
+          )} € (${lowChannelLabel}) et ${suggestedDiscountHigh.toLocaleString(
+            'fr-FR'
+          )} € (${highChannelLabel}) pour couvrir les travaux préventifs à venir et sécuriser votre budget.`
       : `Aucun poste de réparation majeur chiffré automatiquement à ce stade ; basez votre négociation sur l’état réel constaté lors de l’essai, l’usure des consommables (pneus, freins) et l’historique des factures.`;
+
+  const isPreObd2Petrol =
+    typeof extraction.annee_mec === 'number' &&
+    extraction.annee_mec < 2001 &&
+    !evaluation.hasTurboOrForcedInduction;
+
+  const roadTestCheck = isPreObd2Petrol
+    ? 'Lors de l’essai routier : tester le freinage en ligne droite, l’absence de vibrations au volant, le passage souple des rapports et la stabilité du ralenti à chaud.'
+    : 'Lors de l’essai routier : tester le freinage en ligne droite, l’absence de vibrations au volant, le passage des rapports et l’absence de voyant moteur/antipollution.';
 
   const inspectionChecklist: string[] = [
     'Vérifier la concordance stricte entre le VIN / numéro de série sur le pare-brise ou châssis, la carte grise et le rapport Histovec.',
     'Exiger l’intégralité des factures d’entretien datées et kilométrées (pièces et main-d’œuvre) ainsi que les procès-verbaux de contrôle technique.',
     'À froid (moteur non démarré avant votre arrivée), tirer la jauge pour contrôler le niveau et l’aspect de l’huile, et écouter le démarrage sans fumée ni claquement.',
-    'Contrôler l’état des pneus (usure régulière), des disques/plaquettes de frein, de la carrosserie (alignement, corrosion) et tester climatisation, vitres et équipements électriques.',
-    'Lors de l’essai routier : tester le freinage en ligne droite, l’absence de vibrations au volant, le passage des rapports et l’absence de voyant moteur/antipollution.',
+    'Contrôler l’état des pneus (usure régulière), des disques/plaquettes de frein, de la carrosserie (alignement, corrosion des bas de caisse) et tester les équipements électriques.',
+    roadTestCheck,
   ];
 
   if (evaluation.matchedEngine?.id === 'psa_1_2_puretech_eb2') {
@@ -159,31 +230,34 @@ export function buildFullReport(
 
   const docsPhrase = docRequests.join(', ').replace(/, ([^,]*)$/, ' et $1');
 
+  const specificQuestionsTail =
+    evaluation.sellerQuestions.length > 0
+      ? ` Par ailleurs : ${evaluation.sellerQuestions.slice(0, 2).join(' ')}`
+      : '';
+
   const primaryRiskFocus = evaluation.matchedEngine
     ? ` — notamment concernant ${evaluation.matchedEngine.label.toLowerCase()}`
     : evaluation.alerts.length > 0
       ? ` — notamment sur les points d’attention relevés`
       : '';
 
-  const courtois = `Bonjour, je suis intéressé par votre ${shortVehicleLabel}. Avant de me déplacer pour voir le véhicule, pourriez-vous me transmettre ${docsPhrase} ? Merci beaucoup pour votre retour.`;
+  const courtois = `Bonjour, je suis intéressé par votre ${shortVehicleLabel}. Avant de me déplacer pour voir le véhicule, pourriez-vous me transmettre ${docsPhrase} ?${specificQuestionsTail} Merci beaucoup pour votre retour.`;
 
   const technique = `Bonjour, au sujet de votre ${shortVehicleLabel}${primaryRiskFocus}, pouvez-vous me confirmer l’historique d’entretien complet (dates, kilométrages et factures détaillées), me partager ${
     !hasMileageReadings ? 'le rapport Histovec ainsi que ' : ''
-  }le dernier contrôle technique, et me préciser si des interventions ou défauts sont à prévoir à court terme ?`;
+  }le dernier contrôle technique ?${specificQuestionsTail}`;
+
+  const proposedTarget =
+    targetPriceHigh !== null ? `${targetPriceHigh.toLocaleString('fr-FR')} €` : null;
 
   const negotiation =
-    suggestedDiscountIndep > 0
-      ? `Bonjour, après étude du dossier de votre ${shortVehicleLabel}, j’anticipe environ ${suggestedDiscountIndep.toLocaleString(
+    suggestedDiscountHigh > 0
+      ? `Bonjour, après étude du dossier de votre ${shortVehicleLabel}, j’anticipe environ ${suggestedDiscountLow.toLocaleString(
           'fr-FR'
-        )} € à ${suggestedDiscountDealer.toLocaleString(
+        )} € à ${suggestedDiscountHigh.toLocaleString(
           'fr-FR'
-        )} € de frais d’entretien/remise à niveau à prévoir. Seriez-vous ouvert à ${
-          listedPriceEur !== null
-            ? `une proposition autour de ${Math.max(
-                100,
-                listedPriceEur - suggestedDiscountIndep
-              ).toLocaleString('fr-FR')} €`
-            : 'une proposition ajustée'
+        )} € de frais de remise à niveau à prévoir. Seriez-vous ouvert à ${
+          proposedTarget ? `une proposition autour de ${proposedTarget}` : 'une proposition ajustée'
         } si la transaction se conclut rapidement ?`
       : `Bonjour, après revue des éléments disponibles pour votre ${shortVehicleLabel}, je souhaite m’assurer de l’absence de frais proches sur l’entretien courant. Seriez-vous disponible pour un échange rapide afin d’affiner ensemble une offre ferme ?`;
 
@@ -197,16 +271,21 @@ export function buildFullReport(
   const paymentAntiFraudChecklist: string[] = [
     'Ne jamais verser d’acompte avant d’avoir vu physiquement le véhicule, la carte grise originale et la pièce d’identité du vendeur.',
     'Vérifier que le titulaire du compte bancaire (RIB) ou du chèque correspond exactement au nom inscrit sur la carte grise.',
-    'Privilégier un virement bancaire instantané le jour J devant le vendeur (ou un paiement sécurisé type Leboncoin / PayCar) plutôt que des espèces au-delà de 1 000 €.',
+    'Privilégier un virement bancaire instantané le jour J devant le vendeur (ou le paiement sécurisé Leboncoin) plutôt que des espèces au-delà de 1 000 €.',
     'En cas de chèque de banque : vérifier l’authenticité en appelant le numéro officiel de l’agence (trouvé par vous-même, jamais celui inscrit sur le chèque) aux heures d’ouverture.',
   ];
 
   const attestationPriceText =
-    listedPriceEur !== null
-      ? `${listedPriceEur.toLocaleString('fr-FR')} €`
+    effectiveContractPriceEur !== null
+      ? `${effectiveContractPriceEur.toLocaleString('fr-FR')} €`
       : '[Prix convenu en €]';
 
   const attestationVinText = extraction.vin ? extraction.vin : '[Numéro VIN]';
+
+  const knownDefectsText =
+    evaluation.declaredDefectsSummary.length > 0
+      ? evaluation.declaredDefectsSummary.join(' ; ')
+      : '[Lister ou indiquer « Aucun défaut connu à ce jour »]';
 
   const sellerTransparencyAttestation = `ATTESTATION DE TRANSPARENCE — VENTE DE VÉHICULE D’OCCASION
 
@@ -218,7 +297,7 @@ Je soussigné(e) [Prénom Nom du vendeur], vendeur du véhicule désigné ci-des
 1. Que le kilométrage affiché au compteur (${kmText}) est sincère à ma connaissance.
 2. Que le véhicule n’a pas subi de sinistre grave non déclaré (VGE / VEI / marbre).
 3. Concernant l’entretien majeur (distribution / courroie / chaîne / embrayage) : [Préciser : remplacé le ... à ... km avec facture / à prévoir par l’acheteur].
-4. Défauts connus et portés à la connaissance de l’acheteur ce jour : [Lister ou indiquer « Aucun défaut connu à ce jour »].
+4. Défauts connus et portés à la connaissance de l’acheteur ce jour : ${knownDefectsText}.
 
 Fait en deux exemplaires à [Ville], le [Date].
 
@@ -244,20 +323,31 @@ Veuillez agréer, Madame, Monsieur, l’expression de mes salutations distingué
 [Prénom Nom]
 [Adresse postale]
 [Téléphone / Email]
-[Signature]
+[Signature]`;
 
-Note informative : Ce modèle est fourni à titre purement documentaire et ne constitue pas un conseil juridique personnalisé. En matière de vice caché, la charge de la preuve (constat, diagnostic ou expertise contradictoire) est déterminante ; rapprochez-vous de votre protection juridique ou d’un avocat avant envoi.`;
+  const ageCaveat =
+    typeof extraction.annee_mec === 'number' && extraction.annee_mec <= 2006
+      ? ' Attention : sur un véhicule ancien à petit budget, les tribunaux apprécient strictement la notion de vice caché au regard de la vétusté normale et du prix payé.'
+      : '';
+
+  const litigationInformativeNote = `Note informative (à ne pas inclure dans le courrier) : Ce modèle est fourni à titre purement documentaire et ne constitue pas un conseil juridique personnalisé. En matière de vice caché, la charge de la preuve (constat, diagnostic ou expertise contradictoire) est déterminante ; rapprochez-vous de votre protection juridique ou d’un avocat avant envoi.${ageCaveat}`;
 
   return {
     vehicleTitle,
     generatedAt: new Date().toISOString(),
     executiveSummary,
     listedPriceEur,
-    truePurchaseCostIndep,
-    truePurchaseCostDealer,
+    effectiveContractPriceEur,
+    isBudgetSegment,
+    residualFloorEur,
+    truePurchaseCostLow,
+    truePurchaseCostHigh,
     negotiationAdvice: {
-      suggestedDiscountIndep,
-      suggestedDiscountDealer,
+      suggestedDiscountLow,
+      suggestedDiscountHigh,
+      targetPriceLow,
+      targetPriceHigh,
+      isCappedAtResidualFloor,
       argumentSummary,
       repairScopeDetail,
     },
@@ -272,6 +362,7 @@ Note informative : Ce modèle est fourni à titre purement documentaire et ne co
       paymentAntiFraudChecklist,
       sellerTransparencyAttestation,
       registeredMailTemplate,
+      litigationInformativeNote,
     },
     legalDisclaimers: {
       notAnExpertNotice:

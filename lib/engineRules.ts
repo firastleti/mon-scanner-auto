@@ -77,6 +77,10 @@ export interface EngineEvaluationResult {
     hingeStatus: HingeStatus;
     hingeNote: string | null;
   } | null;
+  hasTurboOrForcedInduction: boolean;
+  hasInvalidOrMissingCt: boolean;
+  isNonRunning: boolean;
+  declaredDefectsSummary: string[];
   mileageCheck: MileageConsistencyResult;
   postOcrValidation: PostOcrValidationResult;
   scoreRisque: number;
@@ -87,6 +91,7 @@ export interface EngineEvaluationResult {
   estimatedRepairCost: {
     independant: number;
     concession: number;
+    diyOrUsedParts: number;
   };
   critAir: {
     vignette:
@@ -98,6 +103,7 @@ export interface EngineEvaluationResult {
       | 'Crit’Air 5'
       | 'Non classé / Inconnu';
     source: 'norme_euro_v9' | 'estimation_annee' | 'inconnu';
+    zfeWarning: string | null;
   };
   alerts: string[];
   sellerQuestions: string[];
@@ -261,9 +267,9 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
     costIndep: 1200,
     costDealer: 2100,
     alertMessage:
-      'Défaut de transmission / boîte de vitesses ou passage de rapport signalé (ex. marche arrière / boîte auto) : coût de remise en état élevé (~1 200 € – 2 100 €).',
+      'Défaut de transmission / boîte de vitesses ou passage de rapport signalé : coût de remise en état élevé (~1 200 € – 2 100 €).',
     sellerQuestion:
-      'Quels rapports sont concernés sur la boîte de vitesses (notamment la marche arrière) et un diagnostic boîte a-t-il été réalisé ?',
+      'Quels rapports sont concernés sur la boîte de vitesses et un diagnostic boîte a-t-il été réalisé ?',
   },
   {
     id: 'clutch_flywheel',
@@ -358,15 +364,34 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
       'Éléments de liaison au sol ou freinage à prévoir : chiffrer ~350 € – 550 € selon les essieux concernés.',
   },
   {
-    id: 'ac_electrical_window',
+    id: 'window_regulator',
+    pattern: /vitre\s*[eé]lectrique|l[eè]ve[- ]vitre/i,
+    negativeContext: /(vitre\s*[eé]lectrique|l[eè]ve[- ]vitre)\s*(neuf|remplac[eé]|chang[eé]|ok|fonctionne)/i,
+    scorePenalty: 5,
+    costIndep: 180,
+    costDealer: 300,
+    alertMessage:
+      'Mécanisme ou moteur de lève-vitre électrique à prévoir : compter ~180 € – 300 € en garage (~40 € – 70 € en pièce d’occasion).',
+  },
+  {
+    id: 'ac_issue',
     pattern:
-      /vitre\s*[eé]lectrique|l[eè]ve[- ]vitre|clim(atisation)?\s*(hs|[àa]\s*recharger|ne\s*fait\s*plus\s*de\s*froid|en\s*panne)/i,
+      /clim(atisation)?\s*(hs|[àa]\s*recharger|ne\s*fait\s*plus\s*de\s*froid|en\s*panne)/i,
     negativeContext: /clim(atisation)?\s*(ok|recharg[eé]e|fonctionne)/i,
     scorePenalty: 6,
     costIndep: 220,
     costDealer: 380,
     alertMessage:
-      'Équipement de confort à revoir (lève-vitre ou climatisation) : prévoir ~220 € – 380 €.',
+      'Climatisation défaillante ou à recharger : prévoir ~220 € – 380 € (recharge + recherche de fuite éventuelle).',
+  },
+  {
+    id: 'glovebox_latch',
+    pattern: /bo[iî]te\s*[àa]\s*gan[gt]s?/i,
+    scorePenalty: 2,
+    costIndep: 45,
+    costDealer: 90,
+    alertMessage:
+      'Poignée / serrure de boîte à gants signalée : petit défaut d’habitacle (~30 € – 60 € en pièce d’occasion).',
   },
   {
     id: 'hail_damage',
@@ -460,7 +485,7 @@ function isHybridText(text: string): boolean {
   return /\b(hybrid|mhev|phev|hybride|e-dcs6|136)\b/i.test(text);
 }
 
-function hasTurboOrFap(extraction: VehicleExtraction): boolean {
+export function detectTurboOrFap(extraction: VehicleExtraction): boolean {
   const txt = `${extraction.motorisation_texte ?? ''} ${extraction.modele ?? ''}`.toLowerCase();
   return /diesel|hdi|bluehdi|tdi|dci|cdti|jtd|multijet|d-4d|skyactiv-d|turbo|\btsi\b|\btfsi\b|\btce\b|puretech|\bthp\b|ecoboost|gpf|\bfap\b/i.test(
     txt
@@ -641,7 +666,7 @@ export function evaluateMileageConsistency(
   }
 
   if (km >= 160000 || observedAnnualKm >= 28000) {
-    const wearParts = hasTurboOrFap(extraction)
+    const wearParts = detectTurboOrFap(extraction)
       ? 'embrayage, amortisseurs, freins, turbo/FAP'
       : 'embrayage, amortisseurs, freins, distribution';
 
@@ -764,6 +789,28 @@ function mapUtacDefectToOrganAndCost(defect: UtacDefect): {
   return { organGroup, costIndep: baseIndep, costDealer: baseDealer };
 }
 
+function buildZfeWarning(
+  vignette: EngineEvaluationResult['critAir']['vignette'],
+  year: number | null,
+  source: EngineEvaluationResult['critAir']['source']
+): string | null {
+  if (vignette === 'Crit’Air 3') {
+    const yearCaveat =
+      source === 'estimation_annee' && year === 1997
+        ? ' (Attention : un véhicule immatriculé début 1997 peut être homologué Euro 1 / Non classé — vérifiez le champ V.9 sur la carte grise).'
+        : '';
+    return `Restrictions ZFE : les véhicules Crit’Air 3 font l’objet de restrictions de circulation dans plusieurs métropoles (ex. Grand Paris, Lyon).${yearCaveat}`;
+  }
+  if (
+    vignette === 'Crit’Air 4' ||
+    vignette === 'Crit’Air 5' ||
+    vignette === 'Non classé / Inconnu'
+  ) {
+    return `Restrictions ZFE strictes : vignette ${vignette} interdite dans la majorité des Zones à Faibles Émissions urbaines.`;
+  }
+  return null;
+}
+
 export function computeCritAir(
   extraction: VehicleExtraction,
   rawNotes?: string
@@ -775,12 +822,18 @@ export function computeCritAir(
   const isElectricOrHydrogen =
     /\b(électrique|electrique|ev|100%\s*élec|hydrogène|hydrogene)\b/i.test(motorText);
 
+  const year = extraction.annee_mec;
+
   if (isElectricOrHydrogen) {
-    return { vignette: 'Crit’Air 0', source: 'estimation_annee' };
+    return { vignette: 'Crit’Air 0', source: 'estimation_annee', zfeWarning: null };
   }
 
   if (rawNotes && /crit['’]?air\s*[:\-\n\r]*\s*non\s*class[eé]/i.test(rawNotes)) {
-    return { vignette: 'Non classé / Inconnu', source: 'estimation_annee' };
+    return {
+      vignette: 'Non classé / Inconnu',
+      source: 'estimation_annee',
+      zfeWarning: buildZfeWarning('Non classé / Inconnu', year, 'estimation_annee'),
+    };
   }
 
   if (extraction.norme_euro) {
@@ -788,39 +841,96 @@ export function computeCritAir(
     if (euroMatch) {
       const euroNum = Number(euroMatch[1]);
       if (euroNum <= 1) {
-        return { vignette: 'Non classé / Inconnu', source: 'norme_euro_v9' };
+        return {
+          vignette: 'Non classé / Inconnu',
+          source: 'norme_euro_v9',
+          zfeWarning: buildZfeWarning('Non classé / Inconnu', year, 'norme_euro_v9'),
+        };
       }
       if (!isDiesel) {
-        if (euroNum >= 5) return { vignette: 'Crit’Air 1', source: 'norme_euro_v9' };
-        if (euroNum === 4) return { vignette: 'Crit’Air 2', source: 'norme_euro_v9' };
+        if (euroNum >= 5) return { vignette: 'Crit’Air 1', source: 'norme_euro_v9', zfeWarning: null };
+        if (euroNum === 4) return { vignette: 'Crit’Air 2', source: 'norme_euro_v9', zfeWarning: null };
         if (euroNum === 2 || euroNum === 3) {
-          return { vignette: 'Crit’Air 3', source: 'norme_euro_v9' };
+          return {
+            vignette: 'Crit’Air 3',
+            source: 'norme_euro_v9',
+            zfeWarning: buildZfeWarning('Crit’Air 3', year, 'norme_euro_v9'),
+          };
         }
       } else {
-        if (euroNum >= 5) return { vignette: 'Crit’Air 2', source: 'norme_euro_v9' };
-        if (euroNum === 4) return { vignette: 'Crit’Air 3', source: 'norme_euro_v9' };
-        if (euroNum === 3) return { vignette: 'Crit’Air 4', source: 'norme_euro_v9' };
-        if (euroNum === 2) return { vignette: 'Crit’Air 5', source: 'norme_euro_v9' };
+        if (euroNum >= 5) return { vignette: 'Crit’Air 2', source: 'norme_euro_v9', zfeWarning: null };
+        if (euroNum === 4) {
+          return {
+            vignette: 'Crit’Air 3',
+            source: 'norme_euro_v9',
+            zfeWarning: buildZfeWarning('Crit’Air 3', year, 'norme_euro_v9'),
+          };
+        }
+        if (euroNum === 3) {
+          return {
+            vignette: 'Crit’Air 4',
+            source: 'norme_euro_v9',
+            zfeWarning: buildZfeWarning('Crit’Air 4', year, 'norme_euro_v9'),
+          };
+        }
+        if (euroNum === 2) {
+          return {
+            vignette: 'Crit’Air 5',
+            source: 'norme_euro_v9',
+            zfeWarning: buildZfeWarning('Crit’Air 5', year, 'norme_euro_v9'),
+          };
+        }
       }
     }
   }
 
-  const year = extraction.annee_mec;
   if (!year) {
-    return { vignette: 'Non classé / Inconnu', source: 'inconnu' };
+    return { vignette: 'Non classé / Inconnu', source: 'inconnu', zfeWarning: null };
   }
 
   if (!isDiesel) {
-    if (year >= 2011) return { vignette: 'Crit’Air 1', source: 'estimation_annee' };
-    if (year >= 2006) return { vignette: 'Crit’Air 2', source: 'estimation_annee' };
-    if (year >= 1997) return { vignette: 'Crit’Air 3', source: 'estimation_annee' };
-    return { vignette: 'Non classé / Inconnu', source: 'estimation_annee' };
+    if (year >= 2011) return { vignette: 'Crit’Air 1', source: 'estimation_annee', zfeWarning: null };
+    if (year >= 2006) return { vignette: 'Crit’Air 2', source: 'estimation_annee', zfeWarning: null };
+    if (year >= 1997) {
+      return {
+        vignette: 'Crit’Air 3',
+        source: 'estimation_annee',
+        zfeWarning: buildZfeWarning('Crit’Air 3', year, 'estimation_annee'),
+      };
+    }
+    return {
+      vignette: 'Non classé / Inconnu',
+      source: 'estimation_annee',
+      zfeWarning: buildZfeWarning('Non classé / Inconnu', year, 'estimation_annee'),
+    };
   } else {
-    if (year >= 2011) return { vignette: 'Crit’Air 2', source: 'estimation_annee' };
-    if (year >= 2006) return { vignette: 'Crit’Air 3', source: 'estimation_annee' };
-    if (year >= 2001) return { vignette: 'Crit’Air 4', source: 'estimation_annee' };
-    if (year >= 1997) return { vignette: 'Crit’Air 5', source: 'estimation_annee' };
-    return { vignette: 'Non classé / Inconnu', source: 'estimation_annee' };
+    if (year >= 2011) return { vignette: 'Crit’Air 2', source: 'estimation_annee', zfeWarning: null };
+    if (year >= 2006) {
+      return {
+        vignette: 'Crit’Air 3',
+        source: 'estimation_annee',
+        zfeWarning: buildZfeWarning('Crit’Air 3', year, 'estimation_annee'),
+      };
+    }
+    if (year >= 2001) {
+      return {
+        vignette: 'Crit’Air 4',
+        source: 'estimation_annee',
+        zfeWarning: buildZfeWarning('Crit’Air 4', year, 'estimation_annee'),
+      };
+    }
+    if (year >= 1997) {
+      return {
+        vignette: 'Crit’Air 5',
+        source: 'estimation_annee',
+        zfeWarning: buildZfeWarning('Crit’Air 5', year, 'estimation_annee'),
+      };
+    }
+    return {
+      vignette: 'Non classé / Inconnu',
+      source: 'estimation_annee',
+      zfeWarning: buildZfeWarning('Non classé / Inconnu', year, 'estimation_annee'),
+    };
   }
 }
 
@@ -839,30 +949,36 @@ function buildCostTier(indepCost: number): { tier: CostTier; label: string } {
 
 function detectListingRedFlags(rawNotes?: string, anneeMec?: number | null): {
   scorePenalty: number;
+  hasInvalidOrMissingCt: boolean;
   isNonRunning: boolean;
   extraIndepCost: number;
   extraDealerCost: number;
   matchedDefectIds: string[];
+  declaredDefectsSummary: string[];
   alerts: string[];
   questions: string[];
 } {
   if (!rawNotes || !rawNotes.trim()) {
     return {
       scorePenalty: 0,
+      hasInvalidOrMissingCt: false,
       isNonRunning: false,
       extraIndepCost: 0,
       extraDealerCost: 0,
       matchedDefectIds: [],
+      declaredDefectsSummary: [],
       alerts: [],
       questions: [],
     };
   }
 
   let scorePenalty = 0;
+  let hasInvalidOrMissingCt = false;
   let isNonRunning = false;
   let extraIndepCost = 0;
   let extraDealerCost = 0;
   const matchedDefectIds: string[] = [];
+  const declaredDefectsSummary: string[] = [];
   const alerts: string[] = [];
   const questions: string[] = [];
 
@@ -880,12 +996,13 @@ function detectListingRedFlags(rawNotes?: string, anneeMec?: number | null): {
     );
   }
 
-  const hasInvalidCtOrAsIs =
+  const hasExplicitInvalidCtOrAsIs =
     /contr[oô]le\s*technique\s*(valide)?\s*[:\-\n\r]*\s*non\b|ct\s*(valide)?\s*[:\-\n\r]*\s*non\b|ct\s*(de\s*)?plus\s*(de\s*)?6\s*mois|ct\s*(d[eé]pass[eé]|p[eé]rim[eé]|expir[eé]|non\s*valide|[àa]\s*refaire)|\b(en|dans)\s*l['’\s][eé]tat\b|\bpour\s*(pi[eè]ces|m[eé]cano|bricoleur)\b|\bid[eé]al\s*(m[eé]cano|bricoleur)\b|\b[àa]\s*restaurer\b|\bsans\s*(ct|contr[oô]le\s*technique)\b/i.test(
       rawNotes
     );
 
-  if (hasInvalidCtOrAsIs) {
+  if (hasExplicitInvalidCtOrAsIs) {
+    hasInvalidOrMissingCt = true;
     scorePenalty += 22;
     alerts.push(
       'Red flag juridique / vente « en l’état » (annonce) : contrôle technique non valide ou dépassé (> 6 mois), vente en l’état ou réservée mécano/bricoleur — un CT de moins de 6 mois reste obligatoire pour immatriculer un véhicule de plus de 4 ans.'
@@ -898,10 +1015,12 @@ function detectListingRedFlags(rawNotes?: string, anneeMec?: number | null): {
     anneeMec <= new Date().getFullYear() - 4 &&
     !/contr[oô]le\s*technique|\bct\b/i.test(rawNotes)
   ) {
+    hasInvalidOrMissingCt = true;
     scorePenalty += 4;
     alerts.push(
       'Contrôle technique non mentionné dans l’annonce : exigez la preuve d’un CT de moins de 6 mois avant la vente.'
     );
+    questions.push('Le contrôle technique a-t-il moins de 6 mois ?');
   }
 
   if (
@@ -913,6 +1032,9 @@ function detectListingRedFlags(rawNotes?: string, anneeMec?: number | null): {
     alerts.push(
       'Fiche annonce incohérente (5 portes / 1 place) : vérifiez le nombre de places assises (champ S.1) sur la carte grise.'
     );
+    questions.push(
+      'J’ai noté « 1 place » sur l’annonce pour 5 portes : la carte grise indique bien 5 places (champ S.1) ?'
+    );
   }
 
   if (
@@ -922,6 +1044,7 @@ function detectListingRedFlags(rawNotes?: string, anneeMec?: number | null): {
   ) {
     isNonRunning = true;
     scorePenalty += 25;
+    declaredDefectsSummary.push('Véhicule non roulant / immobilisé');
     alerts.push(
       'Véhicule non roulant / immobilisé : prévoir un transport sur plateau (essai routier impossible) et une remise en route complète (batterie, fluides, freins, pneus, distribution).'
     );
@@ -934,6 +1057,7 @@ function detectListingRedFlags(rawNotes?: string, anneeMec?: number | null): {
     scorePenalty += 20;
     extraIndepCost += 450;
     extraDealerCost += 750;
+    declaredDefectsSummary.push('État « Endommagé » signalé');
     alerts.push(
       'État « Endommagé » signalé dans l’annonce : vérifiez l’origine des dégâts (carrosserie, châssis, choc ou mécanique), l’absence de procédure VGE/VEI et le coût réel de remise en état (~450 € – 750 € indicatif).'
     );
@@ -946,6 +1070,7 @@ function detectListingRedFlags(rawNotes?: string, anneeMec?: number | null): {
     scorePenalty += 12;
     extraIndepCost += 300;
     extraDealerCost += 500;
+    declaredDefectsSummary.push('Réparations à prévoir');
     alerts.push(
       'Annonce : « réparations à prévoir » mentionnées — vérifier si le contrôle technique est valide ou soumis à contre-visite.'
     );
@@ -960,6 +1085,7 @@ function detectListingRedFlags(rawNotes?: string, anneeMec?: number | null): {
       scorePenalty += rule.scorePenalty;
       extraIndepCost += rule.costIndep;
       extraDealerCost += rule.costDealer;
+      declaredDefectsSummary.push(rule.alertMessage.split(':')[0].trim());
       alerts.push(rule.alertMessage);
       if (rule.sellerQuestion) {
         questions.push(rule.sellerQuestion);
@@ -983,10 +1109,12 @@ function detectListingRedFlags(rawNotes?: string, anneeMec?: number | null): {
 
   return {
     scorePenalty,
+    hasInvalidOrMissingCt,
     isNonRunning,
     extraIndepCost,
     extraDealerCost,
     matchedDefectIds,
+    declaredDefectsSummary,
     alerts,
     questions,
   };
@@ -1007,6 +1135,7 @@ export function evaluateVehicle(
   }`.trim();
   const cnitUpper = (extraction.cnit ?? '').toUpperCase();
   const hybridDetected = isHybridText(combinedEngineText);
+  const hasTurboOrForcedInduction = detectTurboOrFap(extraction);
 
   const alerts: string[] = [];
   const sellerQuestions: string[] = [];
@@ -1218,13 +1347,17 @@ export function evaluateVehicle(
     );
   }
 
+  const declaredDefectsSummary = [...listingFlags.declaredDefectsSummary];
+
   for (const mention of entretienMentions) {
     const detailLower = (mention.detail ?? '').toLowerCase();
     const isRoutineService = /vidange|filtres?|essuie[- ]glace|ampoule|balais/i.test(detailLower);
     const isAlreadyHandled =
       (/batt?erie/i.test(detailLower) && listingFlags.matchedDefectIds.includes('battery_issue')) ||
       (/vitre|l[eè]ve/i.test(detailLower) &&
-        listingFlags.matchedDefectIds.includes('ac_electrical_window'));
+        listingFlags.matchedDefectIds.includes('window_regulator')) ||
+      (/clim/i.test(detailLower) && listingFlags.matchedDefectIds.includes('ac_issue')) ||
+      (/gan[gt]s?/i.test(detailLower) && listingFlags.matchedDefectIds.includes('glovebox_latch'));
 
     if (isAlreadyHandled) {
       continue;
@@ -1232,11 +1365,9 @@ export function evaluateVehicle(
 
     if (mention.statut === 'defaut_signale') {
       rawScore += 18;
-      alerts.push(
-        `Défaut signalé sur l’élément : ${mention.element}${
-          mention.detail ? ` (${mention.detail})` : ''
-        }.`
-      );
+      const label = mention.detail ? `${mention.element} (${mention.detail})` : mention.element;
+      declaredDefectsSummary.push(label);
+      alerts.push(`Défaut signalé sur l’élément : ${label}.`);
       if (listingFlags.matchedDefectIds.length === 0) {
         totalIndep += 350;
         totalDealer += 550;
@@ -1278,6 +1409,10 @@ export function evaluateVehicle(
     );
     return {
       matchedEngine: matchedEngineResult,
+      hasTurboOrForcedInduction,
+      hasInvalidOrMissingCt: listingFlags.hasInvalidOrMissingCt,
+      isNonRunning: listingFlags.isNonRunning,
+      declaredDefectsSummary,
       mileageCheck,
       postOcrValidation,
       scoreRisque: 0,
@@ -1288,6 +1423,7 @@ export function evaluateVehicle(
       estimatedRepairCost: {
         independant: 0,
         concession: 0,
+        diyOrUsedParts: 0,
       },
       critAir,
       alerts,
@@ -1311,10 +1447,15 @@ export function evaluateVehicle(
 
   const roundedIndep = Math.round(totalIndep / 10) * 10;
   const roundedDealer = Math.round(totalDealer / 10) * 10;
+  const roundedDiy = Math.round((totalIndep * 0.45) / 10) * 10;
   const tierInfo = buildCostTier(roundedIndep);
 
   return {
     matchedEngine: matchedEngineResult,
+    hasTurboOrForcedInduction,
+    hasInvalidOrMissingCt: listingFlags.hasInvalidOrMissingCt,
+    isNonRunning: listingFlags.isNonRunning,
+    declaredDefectsSummary,
     mileageCheck,
     postOcrValidation,
     scoreRisque,
@@ -1325,6 +1466,7 @@ export function evaluateVehicle(
     estimatedRepairCost: {
       independant: roundedIndep,
       concession: roundedDealer,
+      diyOrUsedParts: roundedDiy,
     },
     critAir,
     alerts,

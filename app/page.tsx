@@ -152,7 +152,6 @@ export default function HomePage() {
   const [manualMonth, setManualMonth] = useState('');
   const [manualKm, setManualKm] = useState('');
 
-  const [includeCerfaBump, setIncludeCerfaBump] = useState(false);
   const [waiverAccepted, setWaiverAccepted] = useState(false);
   const [isUnlocked, setIsUnlocked] = useState(false);
   const [restoredAccess, setRestoredAccess] = useState(false);
@@ -241,7 +240,6 @@ export default function HomePage() {
             setIsUnlocked(true);
             setRestoredAccess(true);
             setWaiverAccepted(true);
-            setIncludeCerfaBump(Boolean(data.includeCerfaBump));
             setRestoredBanner('Paiement confirmé ! Ton Pass 30 jours et ton rapport complet sont débloqués.');
             window.history.replaceState({}, '', '/');
           } else {
@@ -274,9 +272,6 @@ export default function HomePage() {
               setRestoredAccess(true);
               setIsUnlocked(true);
               setWaiverAccepted(true);
-              if (typeof data.payload.includeCerfa === 'boolean') {
-                setIncludeCerfaBump(data.payload.includeCerfa);
-              }
             }
 
             setRestoredBanner(
@@ -310,20 +305,33 @@ export default function HomePage() {
     return beforeMarque.length < 15 && afterPermis.length < 15;
   }, [extraNotes, result]);
 
-  const totalPrice = useMemo(() => {
-    const base = 19.9;
-    const bump = includeCerfaBump ? 9.9 : 0;
-    return (base + bump).toFixed(2).replace('.', ',');
-  }, [includeCerfaBump]);
+  const totalPrice = '19,90';
 
-  const defectCount = useMemo(() => {
-    return Object.values(checklistStates).filter((s) => s === 'defect').length;
+  const hasVinCriticalDefect = checklistStates[0] === 'defect';
+
+  const nonVinDefectCount = useMemo(() => {
+    return Object.entries(checklistStates).filter(
+      ([idx, status]) => Number(idx) !== 0 && status === 'defect'
+    ).length;
   }, [checklistStates]);
+
+  const totalDefectCount = (hasVinCriticalDefect ? 1 : 0) + nonVinDefectCount;
 
   const effectiveScoreRisque = useMemo(() => {
     if (!evaluation || evaluation.incompleteData) return 0;
-    return Math.min(100, evaluation.scoreRisque + defectCount * 10);
-  }, [evaluation, defectCount]);
+    if (hasVinCriticalDefect) return 95;
+    return Math.min(100, evaluation.scoreRisque + nonVinDefectCount * 10);
+  }, [evaluation, hasVinCriticalDefect, nonVinDefectCount]);
+
+  const terrainScoreBonus = useMemo(() => {
+    if (!evaluation || evaluation.incompleteData) return 0;
+    return Math.max(0, effectiveScoreRisque - evaluation.scoreRisque);
+  }, [evaluation, effectiveScoreRisque]);
+
+  const negotiatedPriceEur = useMemo(() => {
+    if (parsedManualPrice === null) return null;
+    return Math.max(0, parsedManualPrice - simulatedDiscount);
+  }, [parsedManualPrice, simulatedDiscount]);
 
   const fullReport: FullVehicleReport | null = useMemo(() => {
     if (!extraction || !evaluation) return null;
@@ -332,15 +340,25 @@ export default function HomePage() {
       evaluation,
       extraNotes,
       parsedManualPrice,
-      effectiveScoreRisque
+      effectiveScoreRisque,
+      negotiatedPriceEur,
+      hasVinCriticalDefect
     );
-  }, [extraction, evaluation, extraNotes, parsedManualPrice, effectiveScoreRisque]);
+  }, [
+    extraction,
+    evaluation,
+    extraNotes,
+    parsedManualPrice,
+    effectiveScoreRisque,
+    negotiatedPriceEur,
+    hasVinCriticalDefect,
+  ]);
 
   useEffect(() => {
     if (!fullReport) return;
-    setSimulatedDiscount(fullReport.negotiationAdvice.suggestedDiscountIndep);
+    setSimulatedDiscount(fullReport.negotiationAdvice.suggestedDiscountLow);
     setHunterVehicle((prev) => (prev.trim() ? prev : fullReport.vehicleTitle));
-  }, [fullReport]);
+  }, [fullReport?.vehicleTitle]);
 
   const visitStorageKey = useMemo(() => {
     if (!fullReport) return null;
@@ -401,53 +419,56 @@ export default function HomePage() {
     const values = Object.values(checklistStates);
     const okCount = values.filter((s) => s === 'ok').length;
     const verifyCount = values.filter((s) => s === 'verify').length;
-    const completed = okCount + defectCount + verifyCount;
+    const completed = okCount + totalDefectCount + verifyCount;
     const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
+    const okPercent = total > 0 ? (okCount / total) * 100 : 0;
+    const verifyPercent = total > 0 ? (verifyCount / total) * 100 : 0;
+    const defectPercent = total > 0 ? (totalDefectCount / total) * 100 : 0;
 
     let verdictLabel = 'Inspection en cours';
     let verdictClass = 'bg-slate-800 text-slate-300 border-slate-700';
-    let barClass = 'bg-emerald-500';
 
-    if (defectCount >= 2) {
-      verdictLabel = `Stop : ${defectCount} défauts critiques relevés`;
+    if (hasVinCriticalDefect) {
+      verdictLabel = 'STOP — Discordance VIN (risque fraude / véhicule maquillé)';
+      verdictClass = 'bg-red-950 text-red-200 border-red-600';
+    } else if (totalDefectCount >= 2) {
+      verdictLabel = `Stop : ${totalDefectCount} défauts critiques relevés`;
       verdictClass = 'bg-red-950 text-red-300 border-red-700';
-      barClass = 'bg-red-500';
-    } else if (defectCount === 1) {
+    } else if (totalDefectCount === 1) {
       verdictLabel = 'Vigilance : 1 défaut constaté (à négocier ou éclaircir)';
       verdictClass = 'bg-red-950/80 text-red-200 border-red-700';
-      barClass = 'bg-red-500';
     } else if (verifyCount > 0) {
       verdictLabel = `À éclaircir : ${verifyCount} point(s) à vérifier avant signature`;
       verdictClass = 'bg-amber-950 text-amber-300 border-amber-700';
-      barClass = 'bg-amber-400';
     } else if (total > 0 && okCount === total) {
       verdictLabel = 'Feu vert terrain : tous les points sont OK';
       verdictClass = 'bg-emerald-950 text-emerald-300 border-emerald-700';
-      barClass = 'bg-emerald-500';
     }
 
     return {
       total,
       completed,
       okCount,
-      defectCount,
+      defectCount: totalDefectCount,
       verifyCount,
       percent,
+      okPercent,
+      verifyPercent,
+      defectPercent,
       verdictLabel,
       verdictClass,
-      barClass,
     };
-  }, [fullReport, checklistStates, defectCount]);
+  }, [fullReport, checklistStates, totalDefectCount, hasVinCriticalDefect]);
 
   const effectiveVerdict = useMemo((): EngineEvaluationResult['verdict'] => {
     if (!evaluation) return 'FAVORABLE';
     if (evaluation.incompleteData) return 'DONNEES_INCOMPLETES';
-    if (effectiveScoreRisque >= 60) return 'RISQUE_ELEVE';
-    if (effectiveScoreRisque >= 30 || evaluation.alerts.length > 0 || defectCount > 0) {
+    if (hasVinCriticalDefect || effectiveScoreRisque >= 60) return 'RISQUE_ELEVE';
+    if (effectiveScoreRisque >= 30 || evaluation.alerts.length > 0 || totalDefectCount > 0) {
       return 'VIGILANCE';
     }
     return 'FAVORABLE';
-  }, [evaluation, effectiveScoreRisque, defectCount]);
+  }, [evaluation, hasVinCriticalDefect, effectiveScoreRisque, totalDefectCount]);
 
   const hasOfficialDocData = useMemo(() => {
     return Boolean(
@@ -504,52 +525,49 @@ export default function HomePage() {
   const trueCostDisplay = useMemo(() => {
     if (
       !fullReport ||
-      fullReport.truePurchaseCostIndep === null ||
-      fullReport.truePurchaseCostDealer === null
+      fullReport.truePurchaseCostLow === null ||
+      fullReport.truePurchaseCostHigh === null
     ) {
       return null;
     }
-    const indep = fullReport.truePurchaseCostIndep;
-    const dealer = fullReport.truePurchaseCostDealer;
-    return indep === dealer
-      ? `${indep.toLocaleString('fr-FR')} €`
-      : `${indep.toLocaleString('fr-FR')} € – ${dealer.toLocaleString('fr-FR')} €`;
+    const low = fullReport.truePurchaseCostLow;
+    const high = fullReport.truePurchaseCostHigh;
+    return low === high
+      ? `${low.toLocaleString('fr-FR')} €`
+      : `${low.toLocaleString('fr-FR')} € – ${high.toLocaleString('fr-FR')} €`;
   }, [fullReport]);
 
   const targetPriceRange = useMemo(() => {
     if (!fullReport || fullReport.listedPriceEur === null) return null;
-    const hasEstimatedWork =
-      fullReport.negotiationAdvice.suggestedDiscountIndep > 0 ||
-      fullReport.negotiationAdvice.suggestedDiscountDealer > 0;
+    const {
+      suggestedDiscountHigh,
+      targetPriceLow,
+      targetPriceHigh,
+      isCappedAtResidualFloor,
+    } = fullReport.negotiationAdvice;
 
-    if (!hasEstimatedWork) {
+    if (suggestedDiscountHigh <= 0 || targetPriceLow === null || targetPriceHigh === null) {
       return {
-        low: fullReport.listedPriceEur,
-        high: fullReport.listedPriceEur,
         isCappedAtFloor: false,
         displayText: `${fullReport.listedPriceEur.toLocaleString('fr-FR')} € (aucun travail chiffré à déduire)`,
       };
     }
 
-    const low = Math.max(
-      100,
-      fullReport.listedPriceEur - fullReport.negotiationAdvice.suggestedDiscountDealer
-    );
-    const high = Math.max(
-      100,
-      fullReport.listedPriceEur - fullReport.negotiationAdvice.suggestedDiscountIndep
-    );
-    const isCappedAtFloor = low === high;
-    const displayText = isCappedAtFloor
-      ? `${high.toLocaleString('fr-FR')} € max (remise > prix affiché)`
-      : `${low.toLocaleString('fr-FR')} € – ${high.toLocaleString('fr-FR')} €`;
-    return { low, high, isCappedAtFloor, displayText };
+    const displayText =
+      targetPriceLow === targetPriceHigh
+        ? `${targetPriceHigh.toLocaleString('fr-FR')} € max (valeur plancher)`
+        : `${targetPriceLow.toLocaleString('fr-FR')} € – ${targetPriceHigh.toLocaleString('fr-FR')} €`;
+
+    return {
+      isCappedAtFloor: isCappedAtResidualFloor,
+      displayText,
+    };
   }, [fullReport]);
 
   const maxSimulatedDiscount = useMemo(() => {
     if (!fullReport || fullReport.listedPriceEur === null) return 2500;
     return Math.min(
-      Math.max(2500, Math.round(fullReport.negotiationAdvice.suggestedDiscountDealer * 1.5)),
+      Math.max(2500, Math.round(fullReport.negotiationAdvice.suggestedDiscountHigh * 1.5)),
       Math.max(100, fullReport.listedPriceEur)
     );
   }, [fullReport]);
@@ -775,7 +793,7 @@ export default function HomePage() {
           vehicleHint: hint,
           notes: extraNotes.trim() || undefined,
           passUnlocked: isUnlocked || restoredAccess,
-          includeCerfa: includeCerfaBump,
+          includeCerfa: true,
         }),
       });
 
@@ -828,7 +846,7 @@ export default function HomePage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          includeCerfaBump,
+          includeCerfaBump: false,
           waiverAccepted,
           vehicleTitle: fullReport?.vehicleTitle ?? 'Rapport Scanner Auto',
         }),
@@ -957,27 +975,34 @@ export default function HomePage() {
     doc.text(sanitizeForPdf('Scanner Auto — Dossier d’aide à l’achat'), margin, y);
     y += 7;
 
+    const scoreBreakdownText = evaluation.incompleteData
+      ? 'À compléter'
+      : terrainScoreBonus > 0
+        ? `${effectiveScoreRisque} / 100 (Annonce ${evaluation.scoreRisque} + Terrain ${terrainScoreBonus})`
+        : `${effectiveScoreRisque} / 100`;
+
     addParagraph(fullReport.vehicleTitle, 11, true);
     addParagraph(
-      `Verdict : ${formatVerdictLabel(effectiveVerdict)} | Score de risque : ${
-        evaluation.incompleteData ? 'À compléter' : `${effectiveScoreRisque} / 100`
-      } | Vignette : ${evaluation.critAir.vignette}`,
+      `Verdict : ${formatVerdictLabel(effectiveVerdict)} | Score de risque : ${scoreBreakdownText} | Vignette : ${evaluation.critAir.vignette}`,
       9.5,
       true
     );
 
     addSectionTitle('1. Synthèse & Budget prévisionnel');
     addParagraph(fullReport.executiveSummary);
-    if (
-      evaluation.estimatedRepairCost.independant > 0 ||
-      evaluation.estimatedRepairCost.concession > 0
-    ) {
+    if (fullReport.negotiationAdvice.suggestedDiscountHigh > 0) {
+      const lowLabel = fullReport.isBudgetSegment
+        ? 'pièces occasion / auto-réparation'
+        : 'garagiste indépendant';
+      const highLabel = fullReport.isBudgetSegment
+        ? 'garagiste indépendant'
+        : 'concession';
       addParagraph(
-        `Travaux préventifs indicatifs : ${evaluation.estimatedRepairCost.independant.toLocaleString(
+        `Travaux préventifs indicatifs : ${fullReport.negotiationAdvice.suggestedDiscountLow.toLocaleString(
           'fr-FR'
-        )} € (garagiste indépendant) à ${evaluation.estimatedRepairCost.concession.toLocaleString(
+        )} € (${lowLabel}) à ${fullReport.negotiationAdvice.suggestedDiscountHigh.toLocaleString(
           'fr-FR'
-        )} € (concession), hors casse moteur ou turbo.`
+        )} € (${highLabel}).`
       );
     } else {
       addParagraph(
@@ -1003,7 +1028,7 @@ export default function HomePage() {
     if (evaluation.alerts.length > 0) {
       addSectionTitle('3. Points d’attention détectés');
       for (const alert of evaluation.alerts) {
-        addParagraph(`- ${alert}`);
+        addParagraph(`• ${alert}`);
       }
     }
 
@@ -1028,23 +1053,26 @@ export default function HomePage() {
     addSectionTitle('5. Message vendeur sélectionné');
     addParagraph(fullReport.sellerMessages[messageTone]);
 
-    if (includeCerfaBump) {
-      addSectionTitle('6. Pack Achat Serein — Démarches, Anti-fraude & LRAR');
-      for (let i = 0; i < fullReport.cerfaAndLitigationPack.cessionAndRegistrationSteps.length; i++) {
-        addParagraph(
-          `${i + 1}. ${fullReport.cerfaAndLitigationPack.cessionAndRegistrationSteps[i]}`
-        );
-      }
-      y += 2;
-      addParagraph('Sécurité paiement :', 9.5, true);
-      for (const rule of fullReport.cerfaAndLitigationPack.paymentAntiFraudChecklist) {
-        addParagraph(`- ${rule}`, 9);
-      }
-      y += 2;
-      addParagraph(fullReport.cerfaAndLitigationPack.sellerTransparencyAttestation, 8.8, false);
-      y += 2;
-      addParagraph(fullReport.cerfaAndLitigationPack.registeredMailTemplate, 8.8, false);
+    addSectionTitle('6. Pack Achat Serein — Démarches, Anti-fraude & Attestation');
+    for (let i = 0; i < fullReport.cerfaAndLitigationPack.cessionAndRegistrationSteps.length; i++) {
+      addParagraph(
+        `${i + 1}. ${fullReport.cerfaAndLitigationPack.cessionAndRegistrationSteps[i]}`
+      );
     }
+    y += 2;
+    addParagraph('Sécurité paiement :', 9.5, true);
+    for (const rule of fullReport.cerfaAndLitigationPack.paymentAntiFraudChecklist) {
+      addParagraph(`• ${rule}`, 9);
+    }
+    y += 2;
+    addParagraph(fullReport.cerfaAndLitigationPack.sellerTransparencyAttestation, 8.8, false);
+
+    doc.addPage();
+    y = 18;
+    addSectionTitle('7. Modèle de Lettre Recommandée (LRAR — Litige / Vice caché)');
+    addParagraph(fullReport.cerfaAndLitigationPack.registeredMailTemplate, 9, false);
+    y += 3;
+    addParagraph(fullReport.cerfaAndLitigationPack.litigationInformativeNote, 8.2, false);
 
     y += 2;
     addParagraph(fullReport.legalDisclaimers.notAnExpertNotice, 8, false);
@@ -1082,20 +1110,23 @@ export default function HomePage() {
     effectiveScoreRisque < 30;
 
   const hasEstimatedRepairCost = Boolean(
-    evaluation &&
-      (evaluation.estimatedRepairCost.independant > 0 ||
-        evaluation.estimatedRepairCost.concession > 0)
+    fullReport && fullReport.negotiationAdvice.suggestedDiscountHigh > 0
   );
+
+  const isLowValueVehicle =
+    parsedManualPrice !== null && parsedManualPrice <= 1500;
 
   const roiAnchorText = !fullReport
     ? ''
     : isLowRiskHealthy
       ? `Véhicule globalement fiable, mais sécurisez les 5 points qui piègent 80 % des acheteurs (kilométrage réel, historique, papiers) pour ${totalPrice} €.`
-      : fullReport.negotiationAdvice.suggestedDiscountDealer > 0
-        ? `Investissez ${totalPrice} € pour sécuriser votre achat et économiser jusqu’à ${fullReport.negotiationAdvice.suggestedDiscountDealer.toLocaleString(
-            'fr-FR'
-          )} € en négociation.`
-        : `Investissez ${totalPrice} € pour obtenir la check-list terrain, la stratégie de négociation et les messages vendeur prêts à l’envoi.`;
+      : isLowValueVehicle
+        ? `Investissez ${totalPrice} € pour éviter une mauvaise surprise mécanique ou une contre-visite à plus de 500 € et obtenir votre dossier d’achat complet.`
+        : fullReport.negotiationAdvice.suggestedDiscountHigh > 0
+          ? `Investissez ${totalPrice} € pour sécuriser votre achat et économiser jusqu’à ${fullReport.negotiationAdvice.suggestedDiscountHigh.toLocaleString(
+              'fr-FR'
+            )} € en négociation.`
+          : `Investissez ${totalPrice} € pour obtenir la check-list terrain, la stratégie de négociation et les messages vendeur prêts à l’envoi.`;
 
   const isPassActive = isUnlocked || restoredAccess;
 
@@ -1273,9 +1304,9 @@ export default function HomePage() {
                   ) : (
                     <>
                       Score de risque : <strong>{effectiveScoreRisque} / 100</strong>
-                      {defectCount > 0 && (
-                        <span className="text-xs text-red-300 ml-1">
-                          (+{defectCount * 10} terrain)
+                      {terrainScoreBonus > 0 && (
+                        <span className="text-xs text-red-300 ml-1 print:text-red-800">
+                          (Annonce {evaluation.scoreRisque} + Terrain {terrainScoreBonus})
                         </span>
                       )}
                     </>
@@ -1396,7 +1427,7 @@ export default function HomePage() {
                     <p className="mt-1 font-semibold">{evaluation.costTierLabel}</p>
                     <p className="text-[11px] text-slate-400 mt-1">
                       {hasEstimatedRepairCost
-                        ? 'Montant détaillé (indépendant vs concession) inclus dans le rapport complet.'
+                        ? 'Montant détaillé inclus dans le rapport complet.'
                         : 'Aucun défaut chiffré automatiquement ; à affiner selon l’essai et les factures.'}
                     </p>
                   </div>
@@ -1407,6 +1438,11 @@ export default function HomePage() {
                     <p className="text-xs text-slate-400 mt-0.5">
                       {formatCritAirSource(evaluation.critAir.source)}
                     </p>
+                    {evaluation.critAir.zfeWarning && (
+                      <p className="text-[11px] text-amber-300 mt-1">
+                        {evaluation.critAir.zfeWarning}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -1448,21 +1484,16 @@ export default function HomePage() {
                   <div className="flex items-start justify-between gap-4">
                     <div>
                       <p className="text-sm font-bold text-emerald-300">
-                        Pass 30 jours — Rapport complet & Négociation
+                        Pass 30 jours — Rapport complet & Pack Achat Serein inclus
                       </p>
                       <p className="text-xs text-slate-400 mt-0.5">
-                        Valable 30 jours (analyses multiples incluses). Montants détaillés, prix cible, check-list terrain et messages vendeur.
+                        Valable 30 jours (analyses multiples incluses). Montants détaillés, prix cible, check-list terrain, messages vendeur et pack administratif.
                       </p>
                     </div>
                     <div className="text-right shrink-0">
                       <span className="text-lg font-bold text-white whitespace-nowrap block">
                         {totalPrice} €
                       </span>
-                      {includeCerfaBump && (
-                        <span className="text-[11px] text-emerald-300 block">
-                          19,90 € + 9,90 € = 29,80 €
-                        </span>
-                      )}
                     </div>
                   </div>
 
@@ -1472,52 +1503,13 @@ export default function HomePage() {
 
                   <div className="rounded-lg bg-slate-950/80 border border-slate-800 p-3 space-y-2 relative overflow-hidden">
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Aperçu du rapport complet :
+                      Inclus dans votre rapport complet :
                     </p>
                     <ul className="list-disc list-inside text-xs text-slate-200 space-y-1">
-                      {fullReport.inspectionChecklist.slice(0, 2).map((item, idx) => (
-                        <li key={idx}>{item}</li>
-                      ))}
+                      <li>Budget réel & prix cible recommandé avec simulateur de négociation</li>
+                      <li>Check-list interactive sur place, messages vendeur contextualisés & Pack Achat Serein (Cerfa, anti-fraude, attestation, LRAR)</li>
                     </ul>
-                    <div className="text-xs text-slate-400 blur-[5px] select-none pt-1">
-                      {hasEstimatedRepairCost ? (
-                        <>
-                          • Estimation détaillée indépendant / concession et calcul du prix cible recommandé...
-                          <br />• 3 modèles de messages vendeur (courtois, technique, négociation) et check-list interactive sur place.
-                        </>
-                      ) : (
-                        <>
-                          • Check-list d’inspection complète point par point et simulateur de négociation interactif...
-                          <br />• 3 modèles de messages vendeur prêts à envoyer et export PDF complet du dossier.
-                        </>
-                      )}
-                    </div>
                   </div>
-
-                  <label className="flex items-start gap-2.5 text-xs text-slate-200 bg-slate-950 p-3 rounded-lg border border-slate-800 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={includeCerfaBump}
-                      onChange={(e) => setIncludeCerfaBump(e.target.checked)}
-                      className="mt-0.5 accent-emerald-500 shrink-0"
-                    />
-                    <div className="space-y-1 flex-1">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="font-semibold text-amber-300">
-                          Pack Achat Serein (+9,90 €) : Sécurité le jour J + Protection litige
-                        </p>
-                        {includeCerfaBump && (
-                          <span className="text-[11px] font-semibold text-emerald-300">
-                            Total : 29,80 €
-                          </span>
-                        )}
-                      </div>
-                      <ul className="list-disc list-inside text-[11px] text-slate-300 space-y-0.5">
-                        <li><strong>Jour de l’achat :</strong> Check-list anti-fraude paiement, attestation vendeur & guide Cerfa/ANTS.</li>
-                        <li><strong>En cas de litige :</strong> Modèle de Lettre Recommandée (LRAR) pour vice caché.</li>
-                      </ul>
-                    </div>
-                  </label>
 
                   <label className="flex items-start gap-2.5 text-xs text-slate-300 cursor-pointer">
                     <input
@@ -1564,8 +1556,7 @@ export default function HomePage() {
                 <div className="flex flex-col gap-3 border-b border-slate-800 pb-4 print:border-slate-300">
                   <div className="w-full">
                     <p className="text-[11px] uppercase tracking-wider text-emerald-400 font-semibold print:text-black">
-                      Pass 30 jours actif — Rapport complet
-                      {includeCerfaBump ? ' & Pack Achat Serein' : ''}
+                      Pass 30 jours actif — Rapport complet & Pack Achat Serein
                     </p>
                     <p className="text-[11px] text-slate-400 mt-0.5 print:text-slate-700">
                       Valable 30 jours • analyses multiples incluses • Expire dans 30 jours
@@ -1675,14 +1666,25 @@ export default function HomePage() {
                           Travaux préventifs estimés
                         </p>
                         {hasEstimatedRepairCost ? (
-                          <>
-                            <p className="mt-1 font-semibold">
-                              Indépendant : {evaluation.estimatedRepairCost.independant.toLocaleString('fr-FR')} €
-                            </p>
-                            <p className="text-xs text-slate-300 print:text-black">
-                              Concession : {evaluation.estimatedRepairCost.concession.toLocaleString('fr-FR')} €
-                            </p>
-                          </>
+                          fullReport.isBudgetSegment ? (
+                            <>
+                              <p className="mt-1 font-semibold">
+                                Indépendant : {fullReport.negotiationAdvice.suggestedDiscountHigh.toLocaleString('fr-FR')} €
+                              </p>
+                              <p className="text-xs text-slate-300 print:text-black">
+                                Pièces occasion / DIY : {fullReport.negotiationAdvice.suggestedDiscountLow.toLocaleString('fr-FR')} €
+                              </p>
+                            </>
+                          ) : (
+                            <>
+                              <p className="mt-1 font-semibold">
+                                Indépendant : {fullReport.negotiationAdvice.suggestedDiscountLow.toLocaleString('fr-FR')} €
+                              </p>
+                              <p className="text-xs text-slate-300 print:text-black">
+                                Concession : {fullReport.negotiationAdvice.suggestedDiscountHigh.toLocaleString('fr-FR')} €
+                              </p>
+                            </>
+                          )
                         ) : (
                           <>
                             <p className="mt-1 font-semibold">Aucun défaut chiffré</p>
@@ -1699,6 +1701,11 @@ export default function HomePage() {
                         <p className="text-xs text-slate-400 mt-0.5 print:text-slate-700">
                           {formatCritAirSource(evaluation.critAir.source)}
                         </p>
+                        {evaluation.critAir.zfeWarning && (
+                          <p className="text-[11px] text-amber-300 mt-1 print:text-amber-900">
+                            {evaluation.critAir.zfeWarning}
+                          </p>
+                        )}
                       </div>
                     </div>
 
@@ -1850,8 +1857,8 @@ export default function HomePage() {
                               </p>
                               <p className="text-[11px] text-slate-400 print:text-slate-700">
                                 {targetPriceRange.isCappedAtFloor
-                                  ? 'Travaux supérieurs au prix affiché : négociez au plus bas ou passez votre tour.'
-                                  : 'Prix affiché moins le budget travaux à déduire.'}
+                                  ? `Plafonné à la valeur résiduelle minimale (${fullReport.residualFloorEur} €).`
+                                  : 'Fourchette réaliste après déduction partielle des travaux.'}
                               </p>
                             </div>
                           </div>
@@ -1876,7 +1883,7 @@ export default function HomePage() {
                             />
                             <div className="flex flex-wrap justify-between gap-2 text-xs text-slate-300">
                               <span>
-                                Prix négocié :{' '}
+                                Prix négocié (reporté sur attestation/LRAR) :{' '}
                                 <strong className="text-white">
                                   {Math.max(0, fullReport.listedPriceEur - simulatedDiscount).toLocaleString('fr-FR')} €
                                 </strong>
@@ -1886,7 +1893,7 @@ export default function HomePage() {
                                 <strong className="text-emerald-300">
                                   {(
                                     Math.max(0, fullReport.listedPriceEur - simulatedDiscount) +
-                                    fullReport.negotiationAdvice.suggestedDiscountIndep
+                                    fullReport.negotiationAdvice.suggestedDiscountLow
                                   ).toLocaleString('fr-FR')}{' '}
                                   €
                                 </strong>
@@ -1987,11 +1994,25 @@ export default function HomePage() {
                         </span>
                       </div>
 
-                      <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden print:bg-slate-200">
-                        <div
-                          className={`h-full transition-all duration-300 ${checklistSummary.barClass}`}
-                          style={{ width: `${checklistSummary.percent}%` }}
-                        />
+                      <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden flex print:bg-slate-200">
+                        {checklistSummary.okPercent > 0 && (
+                          <div
+                            className="h-full bg-emerald-500 transition-all duration-300"
+                            style={{ width: `${checklistSummary.okPercent}%` }}
+                          />
+                        )}
+                        {checklistSummary.verifyPercent > 0 && (
+                          <div
+                            className="h-full bg-amber-400 transition-all duration-300"
+                            style={{ width: `${checklistSummary.verifyPercent}%` }}
+                          />
+                        )}
+                        {checklistSummary.defectPercent > 0 && (
+                          <div
+                            className="h-full bg-red-500 transition-all duration-300"
+                            style={{ width: `${checklistSummary.defectPercent}%` }}
+                          />
+                        )}
                       </div>
 
                       <div className="flex flex-wrap gap-3 text-[11px] text-slate-400 print:text-black">
@@ -2096,122 +2117,104 @@ export default function HomePage() {
                     <p className="hidden print:block text-xs font-bold uppercase tracking-wider text-slate-900 border-b border-slate-300 pb-1">
                       4. Démarches Achat & Protection Litige
                     </p>
-                    {includeCerfaBump ? (
-                      <div className="rounded-xl bg-slate-950 border border-amber-600/50 p-4 space-y-3 print:bg-white print:border-0 print:p-0 print:text-black">
-                        <p className="text-xs font-bold uppercase tracking-wider text-amber-300 print:text-black">
-                          Pack Achat Serein — Sécurité jour J & Protection Litige
-                        </p>
+                    <div className="rounded-xl bg-slate-950 border border-amber-600/50 p-4 space-y-3 print:bg-white print:border-0 print:p-0 print:text-black">
+                      <p className="text-xs font-bold uppercase tracking-wider text-amber-300 print:text-black">
+                        Pack Achat Serein — Sécurité jour J & Protection Litige
+                      </p>
 
-                        <details open className="rounded-lg bg-slate-900/70 border border-slate-800 p-3 print:bg-slate-50 print:border-slate-300 print:break-inside-avoid">
-                          <summary className="text-xs font-semibold text-slate-100 cursor-pointer print:text-black">
-                            1. Démarches cession (Cerfa 15776*02) & immatriculation
-                          </summary>
-                          <ol className="mt-2.5 list-decimal list-inside text-xs text-slate-300 space-y-1.5 print:text-black">
-                            {fullReport.cerfaAndLitigationPack.cessionAndRegistrationSteps.map(
-                              (step, idx) => (
-                                <li key={idx}>{step}</li>
-                              )
-                            )}
-                          </ol>
-                        </details>
+                      <details open className="rounded-lg bg-slate-900/70 border border-slate-800 p-3 print:bg-slate-50 print:border-slate-300 print:break-inside-avoid">
+                        <summary className="text-xs font-semibold text-slate-100 cursor-pointer list-none print:text-black">
+                          1. Démarches cession (Cerfa 15776*02) & immatriculation
+                        </summary>
+                        <ol className="mt-2.5 list-decimal list-inside text-xs text-slate-300 space-y-1.5 print:text-black">
+                          {fullReport.cerfaAndLitigationPack.cessionAndRegistrationSteps.map(
+                            (step, idx) => (
+                              <li key={idx}>{step}</li>
+                            )
+                          )}
+                        </ol>
+                      </details>
 
-                        <details open={isPrinting} className="rounded-lg bg-slate-900/70 border border-slate-800 p-3 print:bg-slate-50 print:border-slate-300 print:break-inside-avoid">
-                          <summary className="text-xs font-semibold text-emerald-300 cursor-pointer print:text-black">
-                            2. Check-list anti-fraude au paiement
-                          </summary>
-                          <ul className="mt-2.5 list-disc list-inside text-xs text-slate-300 space-y-1.5 print:text-black">
-                            {fullReport.cerfaAndLitigationPack.paymentAntiFraudChecklist.map(
-                              (rule, idx) => (
-                                <li key={idx}>{rule}</li>
-                              )
-                            )}
-                          </ul>
-                        </details>
+                      <details open={isPrinting} className="rounded-lg bg-slate-900/70 border border-slate-800 p-3 print:bg-slate-50 print:border-slate-300 print:break-inside-avoid">
+                        <summary className="text-xs font-semibold text-emerald-300 cursor-pointer list-none print:text-black">
+                          2. Check-list anti-fraude au paiement
+                        </summary>
+                        <ul className="mt-2.5 list-disc list-inside text-xs text-slate-300 space-y-1.5 print:text-black">
+                          {fullReport.cerfaAndLitigationPack.paymentAntiFraudChecklist.map(
+                            (rule, idx) => (
+                              <li key={idx}>{rule}</li>
+                            )
+                          )}
+                        </ul>
+                      </details>
 
-                        <details open={isPrinting} className="rounded-lg bg-slate-900/70 border border-slate-800 p-3 print:bg-slate-50 print:border-slate-300 print:break-inside-avoid">
-                          <summary className="text-xs font-semibold text-emerald-300 cursor-pointer print:text-black">
-                            3. Attestation de transparence vendeur (à faire signer le jour J)
-                          </summary>
-                          <div className="mt-2.5 space-y-2">
-                            <div className="flex justify-end print:hidden">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleCopyText(
-                                    fullReport.cerfaAndLitigationPack.sellerTransparencyAttestation,
-                                    'attestation'
-                                  )
-                                }
-                                className="text-xs px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 cursor-pointer"
-                              >
-                                {copiedKey === 'attestation' ? 'Copié ✓' : 'Copier l’attestation'}
-                              </button>
-                            </div>
-                            <pre className="rounded-lg bg-slate-950 border border-slate-800 p-3 text-xs text-slate-200 whitespace-pre-wrap break-words print:bg-slate-100 print:text-black print:border-slate-300">
-                              {fullReport.cerfaAndLitigationPack.sellerTransparencyAttestation}
-                            </pre>
-                          </div>
-                        </details>
-
-                        <details open={isPrinting} className="rounded-lg bg-slate-900/70 border border-slate-800 p-3 print:bg-slate-50 print:border-slate-300 print:break-inside-avoid">
-                          <summary className="text-xs font-semibold text-amber-300 cursor-pointer print:text-black">
-                            4. Modèle de Lettre Recommandée (LRAR — Litige / Vice caché)
-                          </summary>
-                          <div className="mt-2.5 space-y-2">
-                            <div className="flex items-center justify-end gap-2 print:hidden">
-                              <button
-                                type="button"
-                                onClick={() => setExpandLetter((prev) => !prev)}
-                                className="text-xs px-2.5 py-1 rounded bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 cursor-pointer"
-                              >
-                                {expandLetter ? 'Réduire' : 'Afficher tout'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleCopyText(
-                                    fullReport.cerfaAndLitigationPack.registeredMailTemplate,
-                                    'rar'
-                                  )
-                                }
-                                className="text-xs px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 cursor-pointer"
-                              >
-                                {copiedKey === 'rar' ? 'Copié ✓' : 'Copier la lettre'}
-                              </button>
-                            </div>
-                            <p className="text-[11px] text-amber-200/80 bg-amber-950/30 p-2 rounded border border-amber-800/40 print:bg-slate-100 print:text-black print:border-slate-300">
-                              ⚠️ <strong>Information documentaire & preuves :</strong> Remplacez tous les champs entre crochets <code>[...]</code> et adaptez le délai à votre situation. En cas de litige (notamment vice caché), la réunion de preuves objectives (factures, diagnostic, expertise) est déterminante. Ce modèle ne remplace pas l’avis d’un avocat ou d’une protection juridique.
-                            </p>
-                            <pre
-                              style={{ colorScheme: 'dark' }}
-                              className={`rounded-lg bg-slate-950 border border-slate-800 p-3 text-xs text-slate-200 whitespace-pre-wrap break-words print:bg-slate-100 print:text-black print:border-slate-300 print:overflow-visible ${
-                                expandLetter || isPrinting
-                                  ? 'overflow-visible'
-                                  : 'max-h-64 overflow-y-auto overflow-x-hidden'
-                              }`}
+                      <details open={isPrinting} className="rounded-lg bg-slate-900/70 border border-slate-800 p-3 print:bg-slate-50 print:border-slate-300 print:break-inside-avoid">
+                        <summary className="text-xs font-semibold text-emerald-300 cursor-pointer list-none print:text-black">
+                          3. Attestation de transparence vendeur (à faire signer le jour J)
+                        </summary>
+                        <div className="mt-2.5 space-y-2">
+                          <div className="flex justify-end print:hidden">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleCopyText(
+                                  fullReport.cerfaAndLitigationPack.sellerTransparencyAttestation,
+                                  'attestation'
+                                )
+                              }
+                              className="text-xs px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 cursor-pointer"
                             >
-                              {fullReport.cerfaAndLitigationPack.registeredMailTemplate}
-                            </pre>
+                              {copiedKey === 'attestation' ? 'Copié ✓' : 'Copier l’attestation'}
+                            </button>
                           </div>
-                        </details>
-                      </div>
-                    ) : (
-                      <div className="rounded-xl bg-slate-950 border border-slate-800 p-4 space-y-3 print:hidden">
-                        <p className="text-xs font-bold uppercase tracking-wider text-amber-300">
-                          Pack Achat Serein non inclus
-                        </p>
-                        <p className="text-xs text-slate-300">
-                          Ajoutez la check-list anti-fraude au paiement, l’attestation de transparence vendeur pré-remplie, le guide Cerfa/ANTS et le modèle de Lettre Recommandée (LRAR).
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => setIncludeCerfaBump(true)}
-                          className="rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold px-3.5 py-2 text-xs transition cursor-pointer"
-                        >
-                          Activer le Pack Achat Serein (+9,90 €)
-                        </button>
-                      </div>
-                    )}
+                          <pre className="rounded-lg bg-slate-950 border border-slate-800 p-3 text-xs text-slate-200 whitespace-pre-wrap break-words print:bg-slate-100 print:text-black print:border-slate-300">
+                            {fullReport.cerfaAndLitigationPack.sellerTransparencyAttestation}
+                          </pre>
+                        </div>
+                      </details>
+
+                      <details open={isPrinting} className="rounded-lg bg-slate-900/70 border border-slate-800 p-3 print:bg-slate-50 print:border-slate-300 print:break-inside-avoid">
+                        <summary className="text-xs font-semibold text-amber-300 cursor-pointer list-none print:text-black">
+                          4. Modèle de Lettre Recommandée (LRAR — Litige / Vice caché)
+                        </summary>
+                        <div className="mt-2.5 space-y-2">
+                          <div className="flex items-center justify-end gap-2 print:hidden">
+                            <button
+                              type="button"
+                              onClick={() => setExpandLetter((prev) => !prev)}
+                              className="text-xs px-2.5 py-1 rounded bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 cursor-pointer"
+                            >
+                              {expandLetter ? 'Réduire' : 'Afficher tout'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleCopyText(
+                                  fullReport.cerfaAndLitigationPack.registeredMailTemplate,
+                                  'rar'
+                                )
+                              }
+                              className="text-xs px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 cursor-pointer"
+                            >
+                              {copiedKey === 'rar' ? 'Copié ✓' : 'Copier la lettre'}
+                            </button>
+                          </div>
+                          <p className="text-[11px] text-amber-200/80 bg-amber-950/30 p-2 rounded border border-amber-800/40 print:bg-slate-100 print:text-black print:border-slate-300">
+                            ⚠️ {fullReport.cerfaAndLitigationPack.litigationInformativeNote}
+                          </p>
+                          <pre
+                            style={{ colorScheme: 'dark' }}
+                            className={`rounded-lg bg-slate-950 border border-slate-800 p-3 text-xs text-slate-200 whitespace-pre-wrap break-words print:bg-slate-100 print:text-black print:border-slate-300 print:overflow-visible ${
+                              expandLetter || isPrinting
+                                ? 'overflow-visible'
+                                : 'max-h-64 overflow-y-auto overflow-x-hidden'
+                            }`}
+                          >
+                            {fullReport.cerfaAndLitigationPack.registeredMailTemplate}
+                          </pre>
+                        </div>
+                      </details>
+                    </div>
                   </div>
                 )}
               </div>
