@@ -273,7 +273,7 @@ export default function HomePage() {
 
   const parsedManualPrice = useMemo(() => {
     const cleaned = Number(listedPriceInput.replace(/[^\d]/g, ''));
-    return !Number.isNaN(cleaned) && cleaned >= 500 && cleaned <= 250000 ? cleaned : null;
+    return !Number.isNaN(cleaned) && cleaned >= 300 && cleaned <= 250000 ? cleaned : null;
   }, [listedPriceInput]);
 
   const totalPrice = useMemo(() => {
@@ -580,6 +580,7 @@ export default function HomePage() {
       body: JSON.stringify({
         extraction: extractedVehicle,
         extraNotes: notesToSend.trim() || undefined,
+        listedPriceEur: parsedManualPrice,
       }),
     });
 
@@ -1101,7 +1102,7 @@ export default function HomePage() {
             </label>
             <input
               type="number"
-              min={500}
+              min={300}
               max={250000}
               value={listedPriceInput}
               onChange={(e) => setListedPriceInput(e.target.value)}
@@ -1694,7 +1695,7 @@ export default function HomePage() {
                         </p>
                         <input
                           type="number"
-                          min={500}
+                          min={300}
                           max={250000}
                           value={listedPriceInput}
                           onChange={(e) => setListedPriceInput(e.target.value)}

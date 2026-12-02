@@ -166,7 +166,7 @@ export const ENGINE_RULES: EngineRule[] = [
     id: 'renault_1_5_dci_k9k',
     label: '1.5 dCi (K9K) — Injection / coussinets / FAP',
     organGroup: 'injection',
-    matchKeywords: /1\.5\s*dci|dci\s*(75|90|95|110|115)|k9k/i,
+    matchKeywords: /1\.5\s*dci|dci\s*(75|90|95|110|115)|k9k|80\s*ch.*diesel/i,
     cnitPrefixes: ['M10RNDCI', 'M10RNK9K'],
     fixYear: 2012,
     fixMonth: 1,
@@ -403,15 +403,22 @@ export function evaluateMileageConsistency(
       ? 'embrayage, amortisseurs, freins, turbo/FAP'
       : 'embrayage, amortisseurs, freins, distribution';
 
+    const severityPrefix =
+      km >= 300000
+        ? 'Très fort kilométrage'
+        : km >= 220000
+          ? 'Fort kilométrage'
+          : 'Kilométrage élevé';
+
     return {
       status: 'high_mileage',
       expectedAnnualKm,
       observedAnnualKm,
-      note: `Kilométrage élevé (${km.toLocaleString(
+      note: `${severityPrefix} (${km.toLocaleString(
         'fr-FR'
       )} km, ~${observedAnnualKm.toLocaleString(
         'fr-FR'
-      )} km/an) : anticiper l’usure des pièces d’usure (${wearParts}).`,
+      )} km/an) : anticiper l’usure des organes mécaniques majeurs (${wearParts}).`,
     };
   }
 
@@ -421,6 +428,42 @@ export function evaluateMileageConsistency(
     observedAnnualKm,
     note: null,
   };
+}
+
+function evaluatePriceConsistency(
+  extraction: VehicleExtraction,
+  listedPriceEur?: number | null
+): { penalty: number; alert: string | null } {
+  if (typeof listedPriceEur !== 'number' || Number.isNaN(listedPriceEur) || listedPriceEur <= 0) {
+    return { penalty: 0, alert: null };
+  }
+
+  const km = extraction.kilometrage_km ?? 0;
+  const year = extraction.annee_mec;
+  const currentYear = new Date().getFullYear();
+  const ageYears = year ? Math.max(0, currentYear - year) : 0;
+
+  if (listedPriceEur >= 8000 && (ageYears >= 14 || km >= 250000)) {
+    return {
+      penalty: 26,
+      alert: `Prix élevé au regard de l’âge/kilométrage (${listedPriceEur.toLocaleString(
+        'fr-FR'
+      )} € pour un véhicule${year ? ` de ${year}` : ''}${
+        km > 0 ? ` à ${km.toLocaleString('fr-FR')} km` : ''
+      }) : vérifiez soigneusement la cote réelle, l’historique et les frais à prévoir.`,
+    };
+  }
+
+  if (listedPriceEur >= 5000 && (ageYears >= 18 || km >= 350000)) {
+    return {
+      penalty: 22,
+      alert: `Prix potentiellement surévalué (${listedPriceEur.toLocaleString(
+        'fr-FR'
+      )} € pour un véhicule ancien ou très kilométré) : comparez avec le marché et déduisez les travaux.`,
+    };
+  }
+
+  return { penalty: 0, alert: null };
 }
 
 function hasPositiveMaintenanceProof(
@@ -480,7 +523,8 @@ function mapUtacDefectToOrganAndCost(defect: UtacDefect): {
 }
 
 export function computeCritAir(
-  extraction: VehicleExtraction
+  extraction: VehicleExtraction,
+  rawNotes?: string
 ): EngineEvaluationResult['critAir'] {
   const motorText = `${extraction.motorisation_texte ?? ''} ${extraction.modele ?? ''}`.toLowerCase();
   const isDiesel = /diesel|hdi|bluehdi|tdi|dci|cdti|jtd|multijet|d-4d|skyactiv-d/i.test(
@@ -493,10 +537,17 @@ export function computeCritAir(
     return { vignette: 'Crit’Air 0', source: 'estimation_annee' };
   }
 
+  if (rawNotes && /crit['’]?air\s*[:\-\n\r]*\s*non\s*class[eé]/i.test(rawNotes)) {
+    return { vignette: 'Non classé / Inconnu', source: 'estimation_annee' };
+  }
+
   if (extraction.norme_euro) {
     const euroMatch = extraction.norme_euro.match(/euro\s*([1-6])/i);
     if (euroMatch) {
       const euroNum = Number(euroMatch[1]);
+      if (euroNum <= 1) {
+        return { vignette: 'Non classé / Inconnu', source: 'norme_euro_v9' };
+      }
       if (!isDiesel) {
         if (euroNum >= 5) return { vignette: 'Crit’Air 1', source: 'norme_euro_v9' };
         if (euroNum === 4) return { vignette: 'Crit’Air 2', source: 'norme_euro_v9' };
@@ -547,15 +598,26 @@ function buildCostTier(indepCost: number): { tier: CostTier; label: string } {
 function detectListingRedFlags(rawNotes?: string): {
   scorePenalty: number;
   isNonRunning: boolean;
+  extraIndepCost: number;
+  extraDealerCost: number;
   alerts: string[];
   questions: string[];
 } {
   if (!rawNotes || !rawNotes.trim()) {
-    return { scorePenalty: 0, isNonRunning: false, alerts: [], questions: [] };
+    return {
+      scorePenalty: 0,
+      isNonRunning: false,
+      extraIndepCost: 0,
+      extraDealerCost: 0,
+      alerts: [],
+      questions: [],
+    };
   }
 
   let scorePenalty = 0;
   let isNonRunning = false;
+  let extraIndepCost = 0;
+  let extraDealerCost = 0;
   const alerts: string[] = [];
   const questions: string[] = [];
 
@@ -574,7 +636,7 @@ function detectListingRedFlags(rawNotes?: string): {
   }
 
   if (
-    /contr[oô]le\s*technique\s*(valide)?\s*[:\-]?\s*non\b|ct\s*(valide)?\s*[:\-]?\s*non\b|vendu\s*en\s*l['’]état|vendue?\s*en\s*l['’]etat|pour\s*pi[eè]ces|sans\s*ct\b|sans\s*contr[oô]le\s*technique/i.test(
+    /contr[oô]le\s*technique\s*(valide)?\s*[:\-\n\r]*\s*non\b|ct\s*(valide)?\s*[:\-\n\r]*\s*non\b|vendu\s*en\s*l['’]état|vendue?\s*en\s*l['’]etat|pour\s*pi[eè]ces|sans\s*ct\b|sans\s*contr[oô]le\s*technique/i.test(
       rawNotes
     )
   ) {
@@ -602,6 +664,36 @@ function detectListingRedFlags(rawNotes?: string): {
     );
   }
 
+  if (/r[eé]parations?\s*(mineures?|majeures?)?\s*[àa]\s*pr[eé]voir/i.test(rawNotes)) {
+    scorePenalty += 12;
+    extraIndepCost += 300;
+    extraDealerCost += 500;
+    alerts.push(
+      'Annonce : « réparations à prévoir » mentionnées — vérifier si le contrôle technique est valide ou soumis à contre-visite.'
+    );
+  }
+
+  if (/d[eé]marreur/i.test(rawNotes)) {
+    scorePenalty += 14;
+    extraIndepCost += 320;
+    extraDealerCost += 520;
+    alerts.push(
+      'Panne signalée (démarreur) : empêche un essai routier normal tant que le véhicule ne démarre pas par ses propres moyens (~320 € – 520 €).'
+    );
+    questions.push(
+      'Le véhicule démarre-t-il à la poussette ou aux câbles pour permettre un essai routier ?'
+    );
+  }
+
+  if (/vitre\s*[eé]lectrique|l[eè]ve[- ]vitre/i.test(rawNotes)) {
+    scorePenalty += 5;
+    extraIndepCost += 180;
+    extraDealerCost += 300;
+    alerts.push(
+      'Défaut signalé (lève-vitre électrique) : prévoir le remplacement du mécanisme ou moteur de vitre (~180 € – 300 €).'
+    );
+  }
+
   if (
     /\b(import[eé]?|importation|coc\b|certificat\s*de\s*conformit[eé]|malus|plaque\s*ww|quitus\s*fiscal)\b/i.test(
       rawNotes
@@ -616,12 +708,20 @@ function detectListingRedFlags(rawNotes?: string): {
     );
   }
 
-  return { scorePenalty, isNonRunning, alerts, questions };
+  return {
+    scorePenalty,
+    isNonRunning,
+    extraIndepCost,
+    extraDealerCost,
+    alerts,
+    questions,
+  };
 }
 
 export function evaluateVehicle(
   extraction: VehicleExtraction,
-  sourceNotes?: string
+  sourceNotes?: string,
+  listedPriceEur?: number | null
 ): EngineEvaluationResult {
   const entretienMentions = Array.isArray(extraction.entretien_mentions)
     ? extraction.entretien_mentions
@@ -645,11 +745,21 @@ export function evaluateVehicle(
     defautsUtac.length > 0;
 
   const listingFlags = detectListingRedFlags(sourceNotes);
-  const isVeryIncomplete =
-    !hasMotor && !hasYear && !hasKm && !hasReadingsOrDefects && listingFlags.alerts.length === 0;
+  const priceCheck = evaluatePriceConsistency(extraction, listedPriceEur);
 
-  let rawScore = 6 + listingFlags.scorePenalty;
+  const isVeryIncomplete =
+    !hasMotor &&
+    !hasYear &&
+    !hasKm &&
+    !hasReadingsOrDefects &&
+    listingFlags.alerts.length === 0 &&
+    !priceCheck.alert;
+
+  let rawScore = 6 + listingFlags.scorePenalty + priceCheck.penalty;
   alerts.push(...listingFlags.alerts);
+  if (priceCheck.alert) {
+    alerts.push(priceCheck.alert);
+  }
   sellerQuestions.push(...listingFlags.questions);
 
   let matchedEngineResult: EngineEvaluationResult['matchedEngine'] = null;
@@ -669,13 +779,17 @@ export function evaluateVehicle(
   }
 
   const mileageCheck = evaluateMileageConsistency(extraction);
+  const kmVal = extraction.kilometrage_km ?? 0;
   if (mileageCheck.status === 'suspicious_low') {
     rawScore += 16;
+    if (mileageCheck.note) alerts.push(mileageCheck.note);
     sellerQuestions.push(
       'Le kilométrage est faible par rapport à l’année du véhicule : pouvez-vous fournir l’historique complet des contrôles techniques et factures ?'
     );
   } else if (mileageCheck.status === 'high_mileage') {
-    rawScore += 10;
+    const kmPenalty = kmVal >= 350000 ? 32 : kmVal >= 250000 ? 22 : 12;
+    rawScore += kmPenalty;
+    if (mileageCheck.note) alerts.push(mileageCheck.note);
   }
 
   const readings = Array.isArray(extraction.releves_kilometrage)
@@ -722,7 +836,6 @@ export function evaluateVehicle(
     if (matchesKeyword || matchesCnit) {
       const hinge = evaluateHingeStatus(rule, extraction.annee_mec, extraction.mois_mec);
       const proof = hasPositiveMaintenanceProof(entretienMentions, rule.relatedElements);
-      const kmVal = extraction.kilometrage_km ?? 0;
       const isBeforeFix =
         hinge.status === 'critical_before_fix' || hinge.status === 'hinge_to_verify';
 
@@ -786,8 +899,8 @@ export function evaluateVehicle(
     }
   }
 
-  let totalIndep = intrinsicRisk ? intrinsicRisk.costIndep : 0;
-  let totalDealer = intrinsicRisk ? intrinsicRisk.costDealer : 0;
+  let totalIndep = (intrinsicRisk ? intrinsicRisk.costIndep : 0) + listingFlags.extraIndepCost;
+  let totalDealer = (intrinsicRisk ? intrinsicRisk.costDealer : 0) + listingFlags.extraDealerCost;
   let minorDefectsCount = 0;
 
   if (listingFlags.isNonRunning) {
@@ -838,6 +951,8 @@ export function evaluateVehicle(
     }
   }
 
+  const critAir = computeCritAir(extraction, sourceNotes);
+
   if (isVeryIncomplete) {
     alerts.unshift(
       'Informations insuffisantes pour conclure : précisez au moins la motorisation, la date de mise en circulation et le kilométrage (ou importez un document).'
@@ -855,7 +970,7 @@ export function evaluateVehicle(
         independant: 0,
         concession: 0,
       },
-      critAir: computeCritAir(extraction),
+      critAir,
       alerts,
       sellerQuestions,
     };
@@ -892,7 +1007,7 @@ export function evaluateVehicle(
       independant: roundedIndep,
       concession: roundedDealer,
     },
-    critAir: computeCritAir(extraction),
+    critAir,
     alerts,
     sellerQuestions,
   };
