@@ -464,6 +464,21 @@ export default function HomePage() {
     };
   }, [evaluation, extraction, isDemoMode, result]);
 
+  const trueCostDisplay = useMemo(() => {
+    if (
+      !fullReport ||
+      fullReport.truePurchaseCostIndep === null ||
+      fullReport.truePurchaseCostDealer === null
+    ) {
+      return null;
+    }
+    const indep = fullReport.truePurchaseCostIndep;
+    const dealer = fullReport.truePurchaseCostDealer;
+    return indep === dealer
+      ? `${indep.toLocaleString('fr-FR')} €`
+      : `${indep.toLocaleString('fr-FR')} € – ${dealer.toLocaleString('fr-FR')} €`;
+  }, [fullReport]);
+
   const targetPriceRange = useMemo(() => {
     if (!fullReport || fullReport.listedPriceEur === null) return null;
     const hasEstimatedWork =
@@ -916,16 +931,11 @@ export default function HomePage() {
 
     if (
       fullReport.listedPriceEur !== null &&
-      fullReport.truePurchaseCostIndep !== null &&
-      fullReport.truePurchaseCostDealer !== null &&
+      trueCostDisplay &&
       targetPriceRange
     ) {
       addParagraph(
-        `Coût réel estimé : ${fullReport.truePurchaseCostIndep.toLocaleString(
-          'fr-FR'
-        )} € à ${fullReport.truePurchaseCostDealer.toLocaleString(
-          'fr-FR'
-        )} € | Prix cible recommandé : ${targetPriceRange.displayText}.`,
+        `Coût réel estimé : ${trueCostDisplay} | Prix cible recommandé : ${targetPriceRange.displayText}.`,
         9.5,
         true
       );
@@ -1717,8 +1727,7 @@ export default function HomePage() {
                         />
                       </div>
                     ) : (
-                      fullReport.truePurchaseCostIndep !== null &&
-                      fullReport.truePurchaseCostDealer !== null &&
+                      trueCostDisplay &&
                       targetPriceRange && (
                         <>
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1727,8 +1736,7 @@ export default function HomePage() {
                                 Coût réel estimé
                               </p>
                               <p className="text-sm font-bold text-white print:text-black">
-                                {fullReport.truePurchaseCostIndep.toLocaleString('fr-FR')} € –{' '}
-                                {fullReport.truePurchaseCostDealer.toLocaleString('fr-FR')} €
+                                {trueCostDisplay}
                               </p>
                               <p className="text-[11px] text-slate-400 print:text-slate-700">
                                 Prix affiché ({fullReport.listedPriceEur.toLocaleString('fr-FR')} €) + travaux préventifs.
