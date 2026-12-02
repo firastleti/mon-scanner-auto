@@ -60,6 +60,13 @@ const DEMO_SCENARIO: {
   },
 };
 
+function detectProSellerFromText(rawText?: string): boolean {
+  if (!rawText) return false;
+  return /\b(garage|concessionnaire|n[eé]gociant\s*auto|sarl\b|sas\b|eurl\b|siret|agr[eé][eé]s?\s*service\s*carte\s*grise|vendeur\s*professionnel)\b/i.test(
+    rawText
+  );
+}
+
 function getHingeBadge(status: HingeStatus): { label: string; className: string } | null {
   if (status === 'critical_before_fix') {
     return {
@@ -215,6 +222,9 @@ export default function HomePage() {
                 }
                 if (typeof saved.extraNotes === 'string') {
                   setExtraNotes(saved.extraNotes);
+                  if (detectProSellerFromText(saved.extraNotes)) {
+                    setSellerProfile('pro');
+                  }
                 }
                 if (typeof saved.listedPriceInput === 'string') {
                   setListedPriceInput(saved.listedPriceInput);
@@ -640,6 +650,7 @@ export default function HomePage() {
 
   async function handleAnalyze() {
     resetAnalysisStates();
+    setSellerProfile(detectProSellerFromText(extraNotes) ? 'pro' : 'particulier');
     setLoadingAi(true);
 
     try {
@@ -710,6 +721,7 @@ export default function HomePage() {
     resetAnalysisStates();
     setResult(null);
     setIsDemoMode(true);
+    setSellerProfile('particulier');
     setExtraNotes(DEMO_SCENARIO.notes);
     setListedPriceInput(DEMO_SCENARIO.priceEur);
     setLoadingAi(true);

@@ -356,6 +356,17 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
       'Équipement de confort à revoir (lève-vitre ou climatisation) : prévoir ~220 € – 380 €.',
   },
   {
+    id: 'hail_damage',
+    pattern: /\bv[eé]hicule\s*gr[eê]l[eé]e?r?\b|\bgr[eê]l[eé]e?r?\b|impacts?\s*de\s*gr[eê]le/i,
+    scorePenalty: 12,
+    costIndep: 600,
+    costDealer: 1250,
+    alertMessage:
+      'Véhicule grêlé / impacts de grêle signalés : prévoir ~600 € – 1 250 € de débosselage sans peinture (DSP) et vérifier que le véhicule n’a pas été classé VEI par une assurance.',
+    sellerQuestion:
+      'Les impacts de grêle ont-ils fait l’objet d’une déclaration d’assurance ou d’une procédure VEI ?',
+  },
+  {
     id: 'bodywork_scratches_dent',
     pattern:
       /carrosserie\s*(ray[eé]e?|ab[iî]m[eé]e?|caboss[eé]e?|enfonc[eé]e?)|rayures?|bosse|choc\s*(avant|arri[eè]re|lat[eé]ral)|pare[- ]choc\s*(cass[eé]|ab[iî]m[eé]|ray[eé])/i,
@@ -366,6 +377,71 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
       'Défauts esthétiques / carrosserie mentionnés : vérifiez l’absence de corrosion perforante ou de déformation de structure.',
   },
 ];
+
+const BRAND_MODEL_PATTERNS: { brand: string; regex: RegExp }[] = [
+  { brand: 'peugeot', regex: /\bpeugeot\s+(106|107|108|206|207|208|306|307|308|406|407|508|2008|3008|5008|partner|rifter)\b/i },
+  { brand: 'renault', regex: /\brenault\s+(twingo|clio|megane|mégane|scenic|scénic|laguna|talisman|captur|kadjar|kangoo|espace|zoe|zoé)\b/i },
+  { brand: 'citroen', regex: /\bcitro[eë]n\s+(saxo|c1|c2|c3|c4|c5|xsara|picasso|berlingo|ds3|ds4|ds5)\b/i },
+  { brand: 'opel', regex: /\bopel\s+(corsa|astra|zafira|meriva|mokka|insignia|vectra|adam|karl)\b/i },
+  { brand: 'volkswagen', regex: /\b(?:volkswagen|vw)\s+(polo|golf|passat|tiguan|touran|up|scirocco|caddy|t-roc)\b/i },
+  { brand: 'ford', regex: /\bford\s+(ka|fiesta|focus|mondeo|kuga|puma|c-max|s-max|galaxy)\b/i },
+  { brand: 'toyota', regex: /\btoyota\s+(aygo|yaris|corolla|auris|avensis|rav4|prius|c-hr)\b/i },
+  { brand: 'dacia', regex: /\bdacia\s+(sandero|duster|logan|lodgy|dokker|spring|jogger)\b/i },
+  { brand: 'fiat', regex: /\bfiat\s+(500|panda|punto|tipo|bravo|doblo)\b/i },
+  { brand: 'audi', regex: /\baudi\s+(a1|a3|a4|a5|a6|q2|q3|q5|tt)\b/i },
+  { brand: 'bmw', regex: /\bbmw\s+(serie\s*[1-7]|série\s*[1-7]|x1|x3|x5|116d|118d|120d|318d|320d)\b/i },
+  { brand: 'mercedes', regex: /\bmercedes\s+(classe\s*[abcegs]|gla|glc|cla|vito)\b/i },
+];
+
+function detectListingContradiction(
+  extraction: VehicleExtraction,
+  rawNotes?: string
+): { penalty: number; alert: string | null } {
+  if (!rawNotes || !rawNotes.trim()) {
+    return { penalty: 0, alert: null };
+  }
+
+  const extractedBrand = (extraction.marque ?? '').toLowerCase().trim();
+  const detectedPairs: string[] = [];
+
+  for (const item of BRAND_MODEL_PATTERNS) {
+    const match = rawNotes.match(item.regex);
+    if (match) {
+      detectedPairs.push(`${item.brand.toUpperCase()} ${match[1]}`);
+    }
+  }
+
+  const uniqueBrands = Array.from(
+    new Set(detectedPairs.map((p) => p.split(' ')[0].toLowerCase()))
+  );
+
+  if (uniqueBrands.length >= 2) {
+    return {
+      penalty: 18,
+      alert: `Incohérence détectée dans l’annonce : deux véhicules distincts apparaissent dans le texte (${detectedPairs.join(
+        ' vs '
+      )}) — vérifiez avec le vendeur que la description correspond bien au véhicule vendu.`,
+    };
+  }
+
+  if (
+    extractedBrand &&
+    uniqueBrands.length === 1 &&
+    !extractedBrand.includes(uniqueBrands[0]) &&
+    !uniqueBrands[0].includes(extractedBrand)
+  ) {
+    return {
+      penalty: 18,
+      alert: `Incohérence détectée dans l’annonce : la fiche indique ${
+        extraction.marque
+      } ${extraction.modele ?? ''} mais la description mentionne ${
+        detectedPairs[0]
+      } — demandez confirmation avant tout déplacement.`,
+    };
+  }
+
+  return { penalty: 0, alert: null };
+}
 
 function isHybridText(text: string): boolean {
   return /\b(hybrid|mhev|phev|hybride|e-dcs6|136)\b/i.test(text);
@@ -910,6 +986,7 @@ export function evaluateVehicle(
 
   const listingFlags = detectListingRedFlags(sourceNotes);
   const priceCheck = evaluatePriceConsistency(extraction, listedPriceEur);
+  const contradictionCheck = detectListingContradiction(extraction, sourceNotes);
 
   const isVeryIncomplete =
     !hasMotor &&
@@ -917,10 +994,15 @@ export function evaluateVehicle(
     !hasKm &&
     !hasReadingsOrDefects &&
     listingFlags.alerts.length === 0 &&
-    !priceCheck.alert;
+    !priceCheck.alert &&
+    !contradictionCheck.alert;
 
-  let rawScore = 6 + listingFlags.scorePenalty + priceCheck.penalty;
+  let rawScore =
+    6 + listingFlags.scorePenalty + priceCheck.penalty + contradictionCheck.penalty;
   alerts.push(...listingFlags.alerts);
+  if (contradictionCheck.alert) {
+    alerts.push(contradictionCheck.alert);
+  }
   if (priceCheck.alert) {
     alerts.push(priceCheck.alert);
   }
@@ -1103,6 +1185,9 @@ export function evaluateVehicle(
   }
 
   for (const mention of entretienMentions) {
+    const detailLower = (mention.detail ?? '').toLowerCase();
+    const isRoutineService = /vidange|filtres?|essuie[- ]glace|ampoule|balais/i.test(detailLower);
+
     if (mention.statut === 'defaut_signale') {
       rawScore += 18;
       alerts.push(
@@ -1115,10 +1200,16 @@ export function evaluateVehicle(
         totalDealer += 550;
       }
     } else if (mention.statut === 'a_prevoir') {
-      rawScore += 10;
-      if (listingFlags.matchedDefectIds.length === 0 && !intrinsicRisk) {
-        totalIndep += 250;
-        totalDealer += 400;
+      if (isRoutineService) {
+        rawScore += 3;
+        totalIndep += 110;
+        totalDealer += 180;
+      } else {
+        rawScore += 10;
+        if (listingFlags.matchedDefectIds.length === 0 && !intrinsicRisk) {
+          totalIndep += 250;
+          totalDealer += 400;
+        }
       }
     }
   }
