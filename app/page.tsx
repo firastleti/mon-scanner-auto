@@ -149,6 +149,7 @@ export default function HomePage() {
   const [isUnlocked, setIsUnlocked] = useState(false);
   const [restoredAccess, setRestoredAccess] = useState(false);
   const [activeTab, setActiveTab] = useState<ReportTab>('diagnostic');
+  const [isPrinting, setIsPrinting] = useState(false);
   const [sellerProfile, setSellerProfile] = useState<SellerProfile>('particulier');
   const [simulatedDiscount, setSimulatedDiscount] = useState(0);
   const [expandLetter, setExpandLetter] = useState(false);
@@ -166,6 +167,13 @@ export default function HomePage() {
   const [magicEmailSent, setMagicEmailSent] = useState(false);
   const [magicEmailError, setMagicEmailError] = useState<string | null>(null);
   const [restoredBanner, setRestoredBanner] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleAfterPrint = () => setIsPrinting(false);
+    window.addEventListener('afterprint', handleAfterPrint);
+    return () => window.removeEventListener('afterprint', handleAfterPrint);
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -856,9 +864,10 @@ export default function HomePage() {
   function handlePrintReport() {
     if (typeof window === 'undefined') return;
     setExpandLetter(true);
+    setIsPrinting(true);
     setTimeout(() => {
       window.print();
-    }, 100);
+    }, 150);
   }
 
   function handleDownloadPdf() {
@@ -1579,8 +1588,11 @@ export default function HomePage() {
                   </button>
                 </div>
 
-                {activeTab === 'diagnostic' && (
+                {(activeTab === 'diagnostic' || isPrinting) && (
                   <div className="space-y-4">
+                    <p className="hidden print:block text-xs font-bold uppercase tracking-wider text-slate-900 border-b border-slate-300 pb-1">
+                      1. Diagnostic & Points d’attention
+                    </p>
                     <p className="text-xs text-slate-300 print:text-black">
                       {fullReport.executiveSummary}
                     </p>
@@ -1669,8 +1681,11 @@ export default function HomePage() {
                   </div>
                 )}
 
-                {activeTab === 'budget' && (
-                  <div className="space-y-4">
+                {(activeTab === 'budget' || isPrinting) && (
+                  <div className="space-y-4 print:pt-2">
+                    <p className="hidden print:block text-xs font-bold uppercase tracking-wider text-slate-900 border-b border-slate-300 pb-1">
+                      2. Budget & Stratégie de négociation
+                    </p>
                     <div className="rounded-lg bg-slate-950 p-3 border border-slate-800 space-y-2 print:bg-slate-100 print:border-slate-300">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <p className="text-xs font-semibold text-slate-200 print:text-black">
@@ -1872,16 +1887,19 @@ export default function HomePage() {
                   </div>
                 )}
 
-                {activeTab === 'inspection' && (
-                  <div className="space-y-4">
-                    <div className="rounded-lg bg-slate-950 border border-slate-800 p-3 space-y-2.5">
+                {(activeTab === 'inspection' || isPrinting) && (
+                  <div className="space-y-4 print:pt-2">
+                    <p className="hidden print:block text-xs font-bold uppercase tracking-wider text-slate-900 border-b border-slate-300 pb-1">
+                      3. Check-list terrain ({checklistSummary.completed}/{checklistSummary.total})
+                    </p>
+                    <div className="rounded-lg bg-slate-950 border border-slate-800 p-3 space-y-2.5 print:bg-slate-100 print:border-slate-300">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span
                           className={`px-2.5 py-1 rounded-full border text-[11px] font-bold ${checklistSummary.verdictClass}`}
                         >
                           {checklistSummary.verdictLabel}
                         </span>
-                        <span className="font-mono text-xs text-slate-300">
+                        <span className="font-mono text-xs text-slate-300 print:text-black">
                           {checklistSummary.completed} / {checklistSummary.total} inspectés
                         </span>
                       </div>
@@ -1893,16 +1911,24 @@ export default function HomePage() {
                         />
                       </div>
 
-                      <div className="flex flex-wrap gap-3 text-[11px] text-slate-400">
-                        <span>OK : <strong className="text-emerald-300">{checklistSummary.okCount}</strong></span>
-                        <span>Défauts : <strong className="text-red-300">{checklistSummary.defectCount}</strong></span>
-                        <span>À vérifier : <strong className="text-amber-300">{checklistSummary.verifyCount}</strong></span>
+                      <div className="flex flex-wrap gap-3 text-[11px] text-slate-400 print:text-black">
+                        <span>OK : <strong className="text-emerald-300 print:text-black">{checklistSummary.okCount}</strong></span>
+                        <span>Défauts : <strong className="text-red-300 print:text-black">{checklistSummary.defectCount}</strong></span>
+                        <span>À vérifier : <strong className="text-amber-300 print:text-black">{checklistSummary.verifyCount}</strong></span>
                       </div>
                     </div>
 
                     <ul className="space-y-2.5 text-xs">
                       {fullReport.inspectionChecklist.map((item, idx) => {
                         const status = checklistStates[idx] ?? 'pending';
+                        const statusPrintPrefix =
+                          status === 'ok'
+                            ? '[OK] '
+                            : status === 'defect'
+                              ? '[DÉFAUT] '
+                              : status === 'verify'
+                                ? '[À VÉRIFIER] '
+                                : '[ ] ';
                         return (
                           <li
                             key={idx}
@@ -1911,10 +1937,13 @@ export default function HomePage() {
                             <p
                               className={
                                 status === 'ok'
-                                  ? 'text-slate-300 line-through decoration-emerald-500/70 print:text-black'
+                                  ? 'text-slate-300 line-through decoration-emerald-500/70 print:no-underline print:text-black'
                                   : 'text-slate-200 print:text-black'
                               }
                             >
+                              <span className="hidden print:inline font-mono font-bold">
+                                {statusPrintPrefix}
+                              </span>
                               {item}
                             </p>
                             <div className="flex flex-wrap gap-1.5 print:hidden">
@@ -1979,16 +2008,19 @@ export default function HomePage() {
                   </div>
                 )}
 
-                {activeTab === 'achat' && (
-                  <div className="space-y-3">
+                {(activeTab === 'achat' || isPrinting) && (
+                  <div className="space-y-3 print:pt-2">
+                    <p className="hidden print:block text-xs font-bold uppercase tracking-wider text-slate-900 border-b border-slate-300 pb-1">
+                      4. Démarches Achat & Protection Litige
+                    </p>
                     {includeCerfaBump ? (
                       <div className="rounded-xl bg-slate-950 border border-amber-600/50 p-4 space-y-3 print:bg-white print:border-slate-300 print:text-black">
                         <p className="text-xs font-bold uppercase tracking-wider text-amber-300 print:text-black">
                           Pack Achat Serein — Sécurité jour J & Protection Litige
                         </p>
 
-                        <details open className="rounded-lg bg-slate-900/70 border border-slate-800 p-3">
-                          <summary className="text-xs font-semibold text-slate-100 cursor-pointer">
+                        <details open className="rounded-lg bg-slate-900/70 border border-slate-800 p-3 print:bg-slate-50 print:border-slate-300">
+                          <summary className="text-xs font-semibold text-slate-100 cursor-pointer print:text-black">
                             1. Démarches cession (Cerfa 15776*02) & immatriculation
                           </summary>
                           <ol className="mt-2.5 list-decimal list-inside text-xs text-slate-300 space-y-1.5 print:text-black">
@@ -2000,8 +2032,8 @@ export default function HomePage() {
                           </ol>
                         </details>
 
-                        <details className="rounded-lg bg-slate-900/70 border border-slate-800 p-3">
-                          <summary className="text-xs font-semibold text-emerald-300 cursor-pointer">
+                        <details open={isPrinting} className="rounded-lg bg-slate-900/70 border border-slate-800 p-3 print:bg-slate-50 print:border-slate-300">
+                          <summary className="text-xs font-semibold text-emerald-300 cursor-pointer print:text-black">
                             2. Check-list anti-fraude au paiement
                           </summary>
                           <ul className="mt-2.5 list-disc list-inside text-xs text-slate-300 space-y-1.5 print:text-black">
@@ -2013,8 +2045,8 @@ export default function HomePage() {
                           </ul>
                         </details>
 
-                        <details className="rounded-lg bg-slate-900/70 border border-slate-800 p-3">
-                          <summary className="text-xs font-semibold text-emerald-300 cursor-pointer">
+                        <details open={isPrinting} className="rounded-lg bg-slate-900/70 border border-slate-800 p-3 print:bg-slate-50 print:border-slate-300">
+                          <summary className="text-xs font-semibold text-emerald-300 cursor-pointer print:text-black">
                             3. Attestation de transparence vendeur (à faire signer le jour J)
                           </summary>
                           <div className="mt-2.5 space-y-2">
@@ -2038,8 +2070,8 @@ export default function HomePage() {
                           </div>
                         </details>
 
-                        <details className="rounded-lg bg-slate-900/70 border border-slate-800 p-3">
-                          <summary className="text-xs font-semibold text-amber-300 cursor-pointer">
+                        <details open={isPrinting} className="rounded-lg bg-slate-900/70 border border-slate-800 p-3 print:bg-slate-50 print:border-slate-300">
+                          <summary className="text-xs font-semibold text-amber-300 cursor-pointer print:text-black">
                             4. Modèle de Lettre Recommandée (LRAR — Litige / Vice caché)
                           </summary>
                           <div className="mt-2.5 space-y-2">
@@ -2070,7 +2102,7 @@ export default function HomePage() {
                             <pre
                               style={{ colorScheme: 'dark' }}
                               className={`rounded-lg bg-slate-950 border border-slate-800 p-3 text-xs text-slate-200 whitespace-pre-wrap break-words print:bg-slate-100 print:text-black print:border-slate-300 print:overflow-visible ${
-                                expandLetter
+                                expandLetter || isPrinting
                                   ? 'overflow-visible'
                                   : 'max-h-64 overflow-y-auto overflow-x-hidden'
                               }`}
@@ -2081,7 +2113,7 @@ export default function HomePage() {
                         </details>
                       </div>
                     ) : (
-                      <div className="rounded-xl bg-slate-950 border border-slate-800 p-4 space-y-3">
+                      <div className="rounded-xl bg-slate-950 border border-slate-800 p-4 space-y-3 print:hidden">
                         <p className="text-xs font-bold uppercase tracking-wider text-amber-300">
                           Pack Achat Serein non inclus
                         </p>
