@@ -466,6 +466,19 @@ export default function HomePage() {
 
   const targetPriceRange = useMemo(() => {
     if (!fullReport || fullReport.listedPriceEur === null) return null;
+    const hasEstimatedWork =
+      fullReport.negotiationAdvice.suggestedDiscountIndep > 0 ||
+      fullReport.negotiationAdvice.suggestedDiscountDealer > 0;
+
+    if (!hasEstimatedWork) {
+      return {
+        low: fullReport.listedPriceEur,
+        high: fullReport.listedPriceEur,
+        isCappedAtFloor: false,
+        displayText: `${fullReport.listedPriceEur.toLocaleString('fr-FR')} € (aucun travail chiffré à déduire)`,
+      };
+    }
+
     const low = Math.max(
       500,
       fullReport.listedPriceEur - fullReport.negotiationAdvice.suggestedDiscountDealer

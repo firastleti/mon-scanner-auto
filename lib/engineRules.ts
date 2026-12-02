@@ -430,7 +430,7 @@ export function evaluateMileageConsistency(
   };
 }
 
-function evaluatePriceConsistency(
+export function evaluatePriceConsistency(
   extraction: VehicleExtraction,
   listedPriceEur?: number | null
 ): { penalty: number; alert: string | null } {
