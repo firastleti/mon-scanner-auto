@@ -229,8 +229,9 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
   {
     id: 'head_gasket_overheating',
     pattern:
-      /joint\s*de\s*culasse|surchauffe\s*moteur|mayonnaise\s*(dans\s*l['’])?huile|consommation\s*(d['’]eau|de\s*liquide\s*de\s*refroidissement)|pression\s*dans\s*le\s*vase/i,
-    negativeContext: /joint\s*de\s*culasse\s*(refait|remplac[eé]|neuf|chang[eé])\s*(avec\s*facture|r[eé]cemment)?/i,
+      /joint\s*de\s*culasse|surchauffe\s*moteur|mayonnaise\s*(dans\s*l['’\s])?huile|consommation\s*(d['’\s]eau|de\s*liquide\s*de\s*refroidissement)|pression\s*dans\s*le\s*vase/i,
+    negativeContext:
+      /joint\s*de\s*culasse\s*(refait|remplac[eé]|neuf|chang[eé])\s*(avec\s*facture|r[eé]cemment)?/i,
     scorePenalty: 34,
     costIndep: 950,
     costDealer: 1550,
@@ -242,7 +243,7 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
   {
     id: 'engine_failure_knocking',
     pattern:
-      /moteur\s*(hs|cass[eé]|serr[eé]|bloqué|claque|bruit\s*moteur)|bielle|coussinet|fum[eé]e\s*(bleue|blanche\s*[eé]paisse)|perte\s*de\s*compression/i,
+      /moteur\s*(hs|cass[eé]|serr[eé]|bloqu[eé]|claque|bruit\s*moteur)|probl[eè]me\s*(de\s*|avec\s*le\s*)?moteur|bielle|coussinet|fum[eé]e\s*(bleue|blanche\s*[eé]paisse)|perte\s*de\s*compression/i,
     scorePenalty: 40,
     costIndep: 1800,
     costDealer: 2800,
@@ -254,20 +255,20 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
   {
     id: 'gearbox_failure',
     pattern:
-      /bo[iî]te\s*(de\s*vitesse)?\s*(hs|cass[eé]e|bloqu[eé]e|[àa]\s*pr[eé]voir|[àa]\s*changer)|vitesse\s*qui\s*(saute|craque)|convertisseur\s*hs|m[eé]catronique/i,
+      /bo[iî]te\s*(de\s*vitesses?|auto(matique)?|manuelle)?\s*(hs|cass[eé]e?|bloqu[eé]e?|[àa]\s*pr[eé]voir|[àa]\s*changer|[àa]\s*revoir|d[eé]faillante|patine)|probl[eè]me\s*(de\s*|avec\s*(la\s*)?)?(bo[iî]te|marche\s*arri[eè]re|passage\s*des\s*vitesses|rapports?)|souci\s*(de\s*|avec\s*(la\s*)?)?(bo[iî]te|marche\s*arri[eè]re)|(marche\s*arri[eè]re|vitesse|rapport)\s*(qui\s*)?(saute|craque|ne\s*passe\s*(pas|plus)|bloqu[eé]e?|hs)|convertisseur\s*hs|m[eé]catronique/i,
     negativeContext: /vidange\s*bo[iî]te\s*(faite|effectu[eé]e|ok)/i,
     scorePenalty: 32,
     costIndep: 1200,
     costDealer: 2100,
     alertMessage:
-      'Défaut de transmission / boîte de vitesses signalé : coût de remise en état élevé (~1 200 € – 2 100 €).',
+      'Défaut de transmission / boîte de vitesses ou passage de rapport signalé (ex. marche arrière / boîte auto) : coût de remise en état élevé (~1 200 € – 2 100 €).',
     sellerQuestion:
-      'Quels rapports sont concernés sur la boîte de vitesses et le véhicule reste-t-il conduisible sans danger ?',
+      'Quels rapports sont concernés sur la boîte de vitesses (notamment la marche arrière) et un diagnostic boîte a-t-il été réalisé ?',
   },
   {
     id: 'clutch_flywheel',
     pattern:
-      /embrayage\s*(hs|fatigu[eé]|patine|[àa]\s*pr[eé]voir|[àa]\s*faire|[àa]\s*changer)|but[eé]e\s*d['’]embrayage|volant\s*moteur\s*(hs|[àa]\s*pr[eé]voir|bruyant)/i,
+      /embrayage\s*(hs|fatigu[eé]|patine|[àa]\s*pr[eé]voir|[àa]\s*faire|[àa]\s*changer)|probl[eè]me\s*(d['’\s]|avec\s*l['’\s])?embrayage|but[eé]e\s*d['’\s]embrayage|volant\s*moteur\s*(hs|[àa]\s*pr[eé]voir|bruyant)/i,
     negativeContext: /embrayage\s*(neuf|remplac[eé]|chang[eé]|fait)/i,
     scorePenalty: 18,
     costIndep: 650,
@@ -280,7 +281,7 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
   {
     id: 'turbo_issue',
     pattern:
-      /turbo\s*(hs|cass[eé]|siffle|[àa]\s*pr[eé]voir|[àa]\s*changer|jeu)|durite\s*de\s*turbo\s*perc[eé]e/i,
+      /turbo\s*(hs|cass[eé]|siffle|[àa]\s*pr[eé]voir|[àa]\s*changer|jeu)|probl[eè]me\s*(de\s*|avec\s*le\s*)?turbo|durite\s*de\s*turbo\s*perc[eé]e/i,
     negativeContext: /turbo\s*(neuf|remplac[eé]|chang[eé])/i,
     scorePenalty: 24,
     costIndep: 850,
@@ -291,7 +292,7 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
   {
     id: 'injectors_fuel',
     pattern:
-      /injecteurs?\s*(hs|[àa]\s*pr[eé]voir|[àa]\s*changer|grip[eé]|fuite)|pompe\s*[àa]\s*injection|rampe\s*commune/i,
+      /injecteurs?\s*(hs|[àa]\s*pr[eé]voir|[àa]\s*changer|grip[eé]|fuite)|probl[eè]me\s*(d['’\s]injection|d['’\s]injecteurs?)|pompe\s*[àa]\s*injection|rampe\s*commune/i,
     negativeContext: /injecteurs?\s*(neufs?|remplac[eé]s?|chang[eé]s?)/i,
     scorePenalty: 20,
     costIndep: 700,
@@ -325,7 +326,7 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
   {
     id: 'starter_alternator',
     pattern:
-      /d[eé]marreur|alternateur\s*(hs|[àa]\s*pr[eé]voir|[àa]\s*changer)|probl[eè]me\s*de\s*d[eé]marrage/i,
+      /d[eé]marreur|alternateur\s*(hs|[àa]\s*pr[eé]voir|[àa]\s*changer)|probl[eè]me\s*(de\s*d[eé]marrage|d['’\s]alternateur|avec\s*le\s*d[eé]marreur)/i,
     negativeContext: /(d[eé]marreur|alternateur)\s*(neuf|remplac[eé]|chang[eé])/i,
     scorePenalty: 14,
     costIndep: 320,
@@ -791,13 +792,13 @@ function detectListingRedFlags(rawNotes?: string): {
   }
 
   if (
-    /contr[oô]le\s*technique\s*(valide)?\s*[:\-\n\r]*\s*non\b|ct\s*(valide)?\s*[:\-\n\r]*\s*non\b|vendu\s*en\s*l['’]état|vendue?\s*en\s*l['’]etat|pour\s*pi[eè]ces|sans\s*ct\b|sans\s*contr[oô]le\s*technique/i.test(
+    /contr[oô]le\s*technique\s*(valide)?\s*[:\-\n\r]*\s*non\b|ct\s*(valide)?\s*[:\-\n\r]*\s*non\b|\b(en|dans)\s*l['’\s][eé]tat\b|\bpour\s*(pi[eè]ces|m[eé]cano|bricoleur)\b|\bid[eé]al\s*(m[eé]cano|bricoleur)\b|\b[àa]\s*restaurer\b|\bsans\s*(ct|contr[oô]le\s*technique)\b/i.test(
       rawNotes
     )
   ) {
     scorePenalty += 22;
     alerts.push(
-      'Red flag juridique (annonce) : contrôle technique non valide ou vente « en l’état / sans CT » — un CT de moins de 6 mois est obligatoire pour immatriculer un véhicule de plus de 4 ans.'
+      'Red flag juridique / vente « en l’état » (annonce) : contrôle technique non valide, vente en l’état ou réservée mécano/bricoleur — un CT de moins de 6 mois reste obligatoire pour immatriculer un véhicule de plus de 4 ans.'
     );
     questions.push(
       'Un contrôle technique de moins de 6 mois sera-t-il bien passé avant la vente ?'
