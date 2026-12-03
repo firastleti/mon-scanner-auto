@@ -7,10 +7,12 @@ function buildExtractionPrompt(extraNotes?: string, pdfText?: string): string {
   const parts: string[] = [
     'Tu es un expert en analyse de véhicules d’occasion en France.',
     'Extrais les informations du véhicule et retourne UNIQUEMENT un objet JSON valide (sans markdown ```json, sans commentaire autour).',
-    'Sois très tolérant aux fautes d’orthographe, abréviations et écritures phonétiques du texte libre (ex. "boîte a gang" = boîte à gants, "baterie" = batterie, "leve vitre" = lève-vitre, "joint de culasse", "marche arriere").',
-    'Identifie la génération et motorisation exacte si possible (ex. "Golf III 1.4 essence 60 ch atmosphérique", "206 1.4 HDi 70", "208 1.2 PureTech 110").',
-    'Dans "defauts_texte_libre", liste chaque défaut, panne ou pièce à prévoir mentionné dans la description ou les notes (hors entretien courant déjà payé), avec une estimation réaliste en euros (cout_indep_estime et cout_concession_estime).',
-    'Dans "points_vigilance_modele", fournis exactement 3 points de vigilance techniques ou documentaires spécifiques à ce modèle, à sa génération et à sa motorisation (sans inventer de turbo sur un moteur atmosphérique ni de voyant OBD2 moderne sur un véhicule d’avant 2001).',
+    'Sois très tolérant aux fautes d’orthographe, abréviations et écritures phonétiques du texte libre (ex. "boîte a gang" = boîte à gants, "baterie" = batterie, "leve vitre" = lève-vitre, "pot dechapement ya un trou" = échappement percé, "joint de culasse", "marche arriere").',
+    'Identifie la génération et motorisation exacte si possible sans répéter le nom du modèle (ex. "1.4 essence 60 ch atmosphérique", "1.7 CDTI 100 ch (Z17DTH)", "1.2 PureTech 110").',
+    'Dans "defauts_texte_libre", liste chaque défaut, panne ou pièce à prévoir mentionné dans la description ou les notes (hors pièces déjà remplacées/neuves), avec une estimation réaliste en euros (cout_indep_estime et cout_concession_estime).',
+    'Dans "points_vigilance_modele", fournis exactement 3 points de vigilance techniques ou documentaires spécifiques à ce modèle, à sa génération et à sa motorisation exacte :',
+    '- Ne mentionne jamais de turbo sur un moteur atmosphérique, ni de voyant OBD2 moderne sur un véhicule d’avant 2001.',
+    '- Ne mentionne pas de FAP sur les Diesel Euro 4 qui n’en sont pas équipés de série (ex. Opel Meriva A 1.7 CDTI 100 ch Z17DTH), et distingue bien les systèmes d’injection selon la génération exacte (ex. Bosch sur Z17DTH 100 ch vs Denso sur 110/125 ch, colonne de direction assistée électrique EPS sur Meriva A).',
     'Schéma JSON attendu :',
     JSON.stringify(
       {
@@ -20,7 +22,7 @@ function buildExtractionPrompt(extraNotes?: string, pdfText?: string): string {
         cnit: 'string | null',
         vin: 'string | null',
         mois_mec: 'number | null (1..12)',
-        annee_mec: 'number | null (ex. 1997)',
+        annee_mec: 'number | null (ex. 2008)',
         kilometrage_km: 'number | null',
         norme_euro: 'string | null',
         releves_kilometrage: [{ source: 'string', date: 'string | null', km: 'number' }],

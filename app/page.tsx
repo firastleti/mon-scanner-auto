@@ -76,7 +76,7 @@ const DEMO_SCENARIO: {
 
 function detectProSellerFromText(rawText?: string): boolean {
   if (!rawText) return false;
-  return /\b(garage|concessionnaire|n[eé]gociant\s*auto|sarl\b|sas\b|eurl\b|siret|agr[eé][eé]s?\s*service\s*carte\s*grise|vendeur\s*professionnel)\b/i.test(
+  return /\b(garage|concessionnaire|n[eé]gociant\s*auto|sarl\b|sas\b|eurl\b|siret|agr[eé][eé]s?\s*service\s*carte\s*grise|vendeur\s*professionnel|garantie\s*(3|6|12|24)\s*mois|frais\s*de\s*mise\s*à\s*la\s*route)\b/i.test(
     rawText
   );
 }
@@ -206,7 +206,7 @@ export default function HomePage() {
     const checkoutStatus = params.get('checkout');
     const sessionId = params.get('session_id');
     if (checkoutStatus === 'cancelled') {
-      setError('Paiement annulé. Ton analyse reste prête ci-dessous si tu souhaites réessayer.');
+      setError('Paiement annulé. Votre analyse reste prête ci-dessous si vous souhaitez réessayer.');
     } else if (checkoutStatus === 'success' && sessionId) {
       setVerifyingCheckout(true);
       fetch(`/api/checkout/verify?session_id=${encodeURIComponent(sessionId)}`)
@@ -235,9 +235,7 @@ export default function HomePage() {
                 }
                 if (typeof saved.extraNotes === 'string') {
                   setExtraNotes(saved.extraNotes);
-                  if (detectProSellerFromText(saved.extraNotes)) {
-                    setSellerProfile('pro');
-                  }
+                  setSellerProfile(detectProSellerFromText(saved.extraNotes) ? 'pro' : 'particulier');
                 }
                 if (typeof saved.listedPriceInput === 'string') {
                   setListedPriceInput(saved.listedPriceInput);
@@ -254,7 +252,7 @@ export default function HomePage() {
             setIsUnlocked(true);
             setRestoredAccess(true);
             setWaiverAccepted(true);
-            setRestoredBanner('Paiement confirmé ! Ton Pass 30 jours et ton rapport complet sont débloqués.');
+            setRestoredBanner('Paiement confirmé ! Votre Pass 30 jours et votre rapport complet sont débloqués.');
             window.history.replaceState({}, '', '/');
           } else {
             setError('Le paiement Stripe n’est pas encore marqué comme réglé.');
@@ -274,12 +272,26 @@ export default function HomePage() {
         .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
           if (data?.payload) {
-            const restoredText = data.payload.notes
-              ? `${data.payload.vehicleHint} — ${data.payload.notes}`
-              : data.payload.vehicleHint;
-            setExtraNotes(restoredText);
+            const rawRestoredNotes =
+              typeof data.payload.notes === 'string' && data.payload.notes.trim()
+                ? data.payload.notes.trim()
+                : data.payload.vehicleHint || '';
+            setExtraNotes(rawRestoredNotes);
+            setSellerProfile(detectProSellerFromText(rawRestoredNotes) ? 'pro' : 'particulier');
             setHunterEmail(data.payload.email || '');
             setHunterVehicle(data.payload.vehicleHint || '');
+
+            if (
+              typeof data.payload.listedPrice === 'number' &&
+              data.payload.listedPrice >= 50
+            ) {
+              setListedPriceInput(String(data.payload.listedPrice));
+            } else {
+              const extractedPrice = extractPriceFromText(rawRestoredNotes);
+              if (extractedPrice !== null) {
+                setListedPriceInput(String(extractedPrice));
+              }
+            }
 
             const hasPass = Boolean(data.payload.passUnlocked);
             if (hasPass) {
@@ -288,10 +300,12 @@ export default function HomePage() {
               setWaiverAccepted(true);
             }
 
+            const vehicleLabelClean = String(data.payload.vehicleHint || '').replace(/\)+$/, ')');
+
             setRestoredBanner(
               hasPass
-                ? `Dossier et accès rapport débloqué repris via Magic Link pour ${data.payload.email} (${data.payload.vehicleHint}). Ajoute maintenant le PDF/photo du CT ou de l’Histovec.`
-                : `Dossier repris via Magic Link pour ${data.payload.email} (${data.payload.vehicleHint}). Ajoute maintenant le PDF/photo du CT ou de l’Histovec.`
+                ? `Dossier et accès rapport débloqué repris via Magic Link pour ${data.payload.email} (${vehicleLabelClean}). Ajoutez maintenant le PDF/photo du contrôle technique ou de l’Histovec.`
+                : `Dossier repris via Magic Link pour ${data.payload.email} (${vehicleLabelClean}). Ajoutez maintenant le PDF/photo du contrôle technique ou de l’Histovec.`
             );
           }
         })
@@ -368,11 +382,23 @@ export default function HomePage() {
     hasVinCriticalDefect,
   ]);
 
+  const maxSimulatedDiscount = useMemo(() => {
+    if (!fullReport || fullReport.listedPriceEur === null) return 2500;
+    return Math.min(
+      Math.max(2500, Math.round(fullReport.negotiationAdvice.suggestedDiscountHigh * 1.5)),
+      fullReport.maxRealisticDiscountEur
+    );
+  }, [fullReport]);
+
   useEffect(() => {
     if (!fullReport) return;
-    setSimulatedDiscount(fullReport.negotiationAdvice.suggestedDiscountLow);
+    const defaultDiscount = Math.min(
+      fullReport.negotiationAdvice.suggestedDiscountLow,
+      fullReport.maxRealisticDiscountEur
+    );
+    setSimulatedDiscount(defaultDiscount);
     setHunterVehicle((prev) => (prev.trim() ? prev : fullReport.hunterVehicleLabel));
-  }, [fullReport?.vehicleTitle]);
+  }, [fullReport?.vehicleTitle, fullReport?.maxRealisticDiscountEur]);
 
   const visitStorageKey = useMemo(() => {
     if (!fullReport) return null;
@@ -551,6 +577,17 @@ export default function HomePage() {
       : `${low.toLocaleString('fr-FR')} € – ${high.toLocaleString('fr-FR')} €`;
   }, [fullReport]);
 
+  const unifiedCostRangeText = useMemo(() => {
+    if (!fullReport || fullReport.negotiationAdvice.suggestedDiscountHigh <= 0) {
+      return null;
+    }
+    const low = fullReport.negotiationAdvice.suggestedDiscountLow;
+    const high = fullReport.negotiationAdvice.suggestedDiscountHigh;
+    return low === high
+      ? `${high.toLocaleString('fr-FR')} €`
+      : `${low.toLocaleString('fr-FR')} € – ${high.toLocaleString('fr-FR')} €`;
+  }, [fullReport]);
+
   const targetPriceRange = useMemo(() => {
     if (!fullReport || fullReport.listedPriceEur === null) return null;
     const {
@@ -576,14 +613,6 @@ export default function HomePage() {
       isCappedAtFloor: isCappedAtResidualFloor,
       displayText,
     };
-  }, [fullReport]);
-
-  const maxSimulatedDiscount = useMemo(() => {
-    if (!fullReport || fullReport.listedPriceEur === null) return 2500;
-    return Math.min(
-      Math.max(2500, Math.round(fullReport.negotiationAdvice.suggestedDiscountHigh * 1.5)),
-      Math.max(100, fullReport.listedPriceEur)
-    );
   }, [fullReport]);
 
   const documentCrossChecks = useMemo(() => {
@@ -622,6 +651,13 @@ export default function HomePage() {
 
     return items;
   }, [extraction, result]);
+
+  const diagnosticAlertsWithoutDuplicateMileage = useMemo(() => {
+    if (!evaluation) return [];
+    const mileageNote = evaluation.mileageCheck.note;
+    if (!mileageNote) return evaluation.alerts;
+    return evaluation.alerts.filter((a) => a !== mileageNote);
+  }, [evaluation]);
 
   function syncManualInputs(ext: VehicleExtraction) {
     setManualMotor(ext.motorisation_texte ?? '');
@@ -808,6 +844,7 @@ export default function HomePage() {
           email: hunterEmail.trim(),
           vehicleHint: hint,
           notes: extraNotes.trim() || undefined,
+          listedPrice: parsedManualPrice,
           passUnlocked: isUnlocked || restoredAccess,
           includeCerfa: true,
         }),
@@ -1007,22 +1044,16 @@ export default function HomePage() {
     addSectionTitle('1. Synthèse & Budget prévisionnel');
     addParagraph(fullReport.executiveSummary);
     if (fullReport.negotiationAdvice.suggestedDiscountHigh > 0) {
-      const lowLabel = fullReport.isBudgetSegment
-        ? 'pièces occasion / auto-réparation'
-        : 'garagiste indépendant';
-      const highLabel = fullReport.isBudgetSegment
-        ? 'garagiste indépendant'
-        : 'concession';
       addParagraph(
-        `Travaux préventifs indicatifs : ${fullReport.negotiationAdvice.suggestedDiscountLow.toLocaleString(
+        `${fullReport.workTypeLabel} : ${fullReport.negotiationAdvice.suggestedDiscountLow.toLocaleString(
           'fr-FR'
-        )} € (${lowLabel}) à ${fullReport.negotiationAdvice.suggestedDiscountHigh.toLocaleString(
+        )} € (${fullReport.lowChannelLabel.toLowerCase()}) à ${fullReport.negotiationAdvice.suggestedDiscountHigh.toLocaleString(
           'fr-FR'
-        )} € (${highLabel}).`
+        )} € (${fullReport.highChannelLabel.toLowerCase()}).`
       );
     } else {
       addParagraph(
-        'Travaux préventifs indicatifs : aucun défaut chiffré automatiquement (à budgéter selon l’essai routier et les factures d’entretien).'
+        'Travaux estimés : aucun défaut chiffré automatiquement (à budgéter selon l’essai et les factures d’entretien).'
       );
     }
 
@@ -1392,7 +1423,7 @@ export default function HomePage() {
                           .map(formatFieldLabel)
                           .join(', ')}
                       </strong>
-                      . Confirme ou corrige les valeurs ci-dessous :
+                      . Confirmez ou corrigez les valeurs ci-dessous :
                     </p>
                   )}
                 </div>
@@ -1446,11 +1477,13 @@ export default function HomePage() {
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
                   <div className="rounded-lg bg-slate-900 p-3 border border-slate-800">
-                    <p className="text-xs text-slate-400">Niveau de coût potentiel</p>
-                    <p className="mt-1 font-semibold">{evaluation.costTierLabel}</p>
+                    <p className="text-xs text-slate-400">{fullReport.workTypeLabel}</p>
+                    <p className="mt-1 font-semibold">
+                      {unifiedCostRangeText ?? evaluation.costTierLabel}
+                    </p>
                     <p className="text-[11px] text-slate-400 mt-1">
                       {hasEstimatedRepairCost
-                        ? 'Montant détaillé inclus dans le rapport complet.'
+                        ? `${fullReport.lowChannelLabel} vs ${fullReport.highChannelLabel.toLowerCase()}.`
                         : 'Aucun défaut chiffré automatiquement ; à affiner selon l’essai et les factures.'}
                     </p>
                   </div>
@@ -1627,6 +1660,17 @@ export default function HomePage() {
                   </div>
                 </div>
 
+                {terrainScoreBonus > 0 && (
+                  <div className="rounded-lg bg-red-950/50 border border-red-700/70 px-3 py-2 text-xs text-red-200 flex flex-wrap items-center justify-between gap-2 print:hidden">
+                    <span>
+                      <strong>Score global actualisé : {effectiveScoreRisque} / 100</strong> (Annonce {evaluation.scoreRisque} + Terrain {terrainScoreBonus})
+                    </span>
+                    <span className="font-semibold uppercase tracking-wide text-[11px]">
+                      {formatVerdictLabel(effectiveVerdict)}
+                    </span>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 print:hidden">
                   <button
                     type="button"
@@ -1686,28 +1730,17 @@ export default function HomePage() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
                       <div className="rounded-lg bg-slate-950 p-3 border border-slate-800 print:bg-slate-100 print:border-slate-300">
                         <p className="text-xs text-slate-400 print:text-slate-700">
-                          Travaux préventifs estimés
+                          {fullReport.workTypeLabel}
                         </p>
                         {hasEstimatedRepairCost ? (
-                          fullReport.isBudgetSegment ? (
-                            <>
-                              <p className="mt-1 font-semibold">
-                                Indépendant : {fullReport.negotiationAdvice.suggestedDiscountHigh.toLocaleString('fr-FR')} €
-                              </p>
-                              <p className="text-xs text-slate-300 print:text-black">
-                                Pièces occasion / DIY : {fullReport.negotiationAdvice.suggestedDiscountLow.toLocaleString('fr-FR')} €
-                              </p>
-                            </>
-                          ) : (
-                            <>
-                              <p className="mt-1 font-semibold">
-                                Indépendant : {fullReport.negotiationAdvice.suggestedDiscountLow.toLocaleString('fr-FR')} €
-                              </p>
-                              <p className="text-xs text-slate-300 print:text-black">
-                                Concession : {fullReport.negotiationAdvice.suggestedDiscountHigh.toLocaleString('fr-FR')} €
-                              </p>
-                            </>
-                          )
+                          <>
+                            <p className="mt-1 font-semibold">
+                              {fullReport.highChannelLabel} : {fullReport.negotiationAdvice.suggestedDiscountHigh.toLocaleString('fr-FR')} €
+                            </p>
+                            <p className="text-xs text-slate-300 print:text-black">
+                              {fullReport.lowChannelLabel} : {fullReport.negotiationAdvice.suggestedDiscountLow.toLocaleString('fr-FR')} €
+                            </p>
+                          </>
                         ) : (
                           <>
                             <p className="mt-1 font-semibold">Aucun défaut chiffré</p>
@@ -1794,13 +1827,13 @@ export default function HomePage() {
                       </div>
                     )}
 
-                    {evaluation.alerts.length > 0 && (
+                    {diagnosticAlertsWithoutDuplicateMileage.length > 0 && (
                       <div className="space-y-1">
                         <p className="text-xs font-semibold text-amber-300 print:text-amber-900">
                           Points d’attention :
                         </p>
                         <ul className="list-disc list-inside text-xs text-slate-200 space-y-1 print:text-black">
-                          {evaluation.alerts.map((alert, idx) => (
+                          {diagnosticAlertsWithoutDuplicateMileage.map((alert, idx) => (
                             <li key={idx}>{alert}</li>
                           ))}
                         </ul>
@@ -1846,8 +1879,8 @@ export default function HomePage() {
                       </div>
                       <p className="text-[11px] text-slate-300 print:text-black">
                         {sellerProfile === 'pro'
-                          ? 'Vendeur professionnel : vous bénéficiez de la garantie légale de conformité de 2 ans sur les biens d’occasion (en plus des vices cachés). Exigez la remise à niveau préventive écrite sur le bon de commande ou une remise équivalente.'
-                          : 'Vendeur particulier : aucune garantie commerciale obligatoire ; seule la garantie des vices cachés (Art. 1641 du Code civil) s’applique. Négociez le prix en amont pour couvrir les travaux préventifs.'}
+                          ? 'Vendeur professionnel : vous bénéficiez de la garantie légale de conformité de 2 ans sur les biens d’occasion (en plus des vices cachés). Exigez la remise à niveau écrite sur le bon de commande ou une remise équivalente.'
+                          : 'Vendeur particulier : aucune garantie commerciale obligatoire ; seule la garantie des vices cachés (Art. 1641 du Code civil) s’applique. Négociez le prix en amont pour couvrir les travaux à prévoir.'}
                       </p>
                     </div>
 
@@ -1882,7 +1915,7 @@ export default function HomePage() {
                                 {trueCostDisplay}
                               </p>
                               <p className="text-[11px] text-slate-400 print:text-slate-700">
-                                Prix affiché ({fullReport.listedPriceEur.toLocaleString('fr-FR')} €) + travaux préventifs.
+                                Prix affiché ({fullReport.listedPriceEur.toLocaleString('fr-FR')} €) + {fullReport.workTypeLabel.toLowerCase()}.
                               </p>
                             </div>
 
@@ -2271,8 +2304,8 @@ export default function HomePage() {
               </p>
               <p className="text-xs text-slate-400 mt-0.5">
                 {isPassActive
-                  ? 'Pas encore le rapport Histovec ou le contrôle technique ? Recevez un lien par email (avec votre Pass 30 jours conservé) pour ajouter le document dès réception.'
-                  : 'Pas encore le rapport Histovec ou le contrôle technique ? Recevez un lien par email (avec un message vendeur prêt à copier) pour relancer l’analyse dès réception.'}
+                  ? 'Pas encore le rapport Histovec ou le procès-verbal de contrôle technique ? Recevez un lien par email (avec votre Pass 30 jours conservé) pour ajouter le document dès réception.'
+                  : 'Pas encore le rapport Histovec ou le procès-verbal de contrôle technique ? Recevez un lien par email (avec un message vendeur prêt à copier) pour relancer l’analyse dès réception.'}
               </p>
               <p className="text-[11px] text-slate-500 mt-1">
                 🔒 Votre adresse e-mail et le rappel du véhicule servent uniquement à vous envoyer le lien de reprise et ne sont pas utilisés à d’autres fins.
@@ -2284,7 +2317,7 @@ export default function HomePage() {
                 type="email"
                 value={hunterEmail}
                 onChange={(e) => setHunterEmail(e.target.value)}
-                placeholder="ton.email@exemple.fr"
+                placeholder="votre.email@exemple.fr"
                 className="rounded-lg bg-slate-900 border border-slate-800 px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-emerald-400"
               />
               <input
@@ -2308,17 +2341,19 @@ export default function HomePage() {
               <div className="rounded-lg bg-slate-900 border border-emerald-700/50 p-3 space-y-2 text-xs">
                 {magicEmailSent ? (
                   <p className="text-emerald-300 font-semibold">
-                    Email envoyé à {hunterEmail} avec ton Magic Link.
+                    Email envoyé à {hunterEmail} avec votre Magic Link.
                   </p>
                 ) : (
                   <p className="text-emerald-300 font-semibold">Magic Link prêt :</p>
                 )}
                 {magicEmailError && (
                   <p className="text-amber-300">
-                    Envoi email non effectué ({magicEmailError}). Tu peux utiliser le lien direct ci-dessous :
+                    Envoi email non effectué ({magicEmailError}). Vous pouvez utiliser le bouton ci-dessous :
                   </p>
                 )}
-                <p className="font-mono break-all text-slate-200">{magicUrl}</p>
+                {IS_DEV && (
+                  <p className="font-mono break-all text-slate-300">{magicUrl}</p>
+                )}
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
@@ -2331,7 +2366,7 @@ export default function HomePage() {
                     href={magicUrl}
                     className="px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold"
                   >
-                    Tester l’ouverture du lien
+                    Ouvrir le lien de reprise
                   </a>
                 </div>
               </div>

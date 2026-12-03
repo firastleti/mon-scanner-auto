@@ -67,8 +67,10 @@ export interface ListingDefectRule {
   scorePenalty: number;
   costIndep: number;
   costDealer: number;
+  isCorrective: boolean;
   alertMessage: string;
   sellerQuestion?: string;
+  checklistItem?: string;
 }
 
 export interface EngineEvaluationResult {
@@ -79,9 +81,12 @@ export interface EngineEvaluationResult {
     hingeNote: string | null;
   } | null;
   hasTurboOrForcedInduction: boolean;
+  hasCorrectiveWork: boolean;
   hasInvalidOrMissingCt: boolean;
+  hasExplicitInvalidCt: boolean;
   isNonRunning: boolean;
   declaredDefectsSummary: string[];
+  dynamicChecklistItems: string[];
   mileageCheck: MileageConsistencyResult;
   postOcrValidation: PostOcrValidationResult;
   scoreRisque: number;
@@ -245,10 +250,13 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
     scorePenalty: 34,
     costIndep: 950,
     costDealer: 1550,
+    isCorrective: true,
     alertMessage:
       'Défaut moteur majeur signalé (joint de culasse / surchauffe) : prévoir une intervention lourde (dépose culasse, distribution, pompe à eau, fluides : ~950 € – 1 550 €) avec risque de culasse déformée.',
     sellerQuestion:
       'Depuis quand le symptôme de joint de culasse est-il apparu et le moteur a-t-il déjà chauffé jusqu’au voyant rouge ?',
+    checklistItem:
+      'Circuit de refroidissement : vérifier l’absence de mayonnaise sous le bouchon d’huile, de bulles ou de surpression dans le vase d’expansion à chaud.',
   },
   {
     id: 'engine_failure_knocking',
@@ -257,6 +265,7 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
     scorePenalty: 40,
     costIndep: 1800,
     costDealer: 2800,
+    isCorrective: true,
     alertMessage:
       'Avarie moteur critique mentionnée dans l’annonce : prévoir une réfection lourde ou un échange standard (~1 800 € – 2 800 €+).',
     sellerQuestion:
@@ -270,23 +279,45 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
     scorePenalty: 32,
     costIndep: 1200,
     costDealer: 2100,
+    isCorrective: true,
     alertMessage:
       'Défaut de transmission / boîte de vitesses ou passage de rapport signalé : coût de remise en état élevé (~1 200 € – 2 100 €).',
     sellerQuestion:
       'Quels rapports sont concernés sur la boîte de vitesses et un diagnostic boîte a-t-il été réalisé ?',
+    checklistItem:
+      'Boîte de vitesses : tester à froid et à chaud le verrouillage de chaque rapport (dont la marche arrière) sans craquement ni décrochage.',
   },
   {
     id: 'clutch_flywheel',
     pattern:
       /embrayage\s*(hs|fatigu[eé]|patine|[àa]\s*pr[eé]voir|[àa]\s*faire|[àa]\s*changer)|probl[eè]me\s*(d['’\s]|avec\s*l['’\s])?embrayage|but[eé]e\s*d['’\s]embrayage|volant\s*moteur\s*(hs|[àa]\s*pr[eé]voir|bruyant)/i,
     negativeContext: /embrayage\s*(neuf|remplac[eé]|chang[eé]|fait)/i,
-    scorePenalty: 18,
-    costIndep: 650,
-    costDealer: 1050,
+    scorePenalty: 20,
+    costIndep: 750,
+    costDealer: 1200,
+    isCorrective: true,
     alertMessage:
-      'Usure ou panne d’embrayage / volant moteur signalée : prévoir ~650 € – 1 050 € de remplacement.',
+      'Usure ou panne d’embrayage / volant moteur signalée : prévoir ~750 € – 1 200 € en garage (kit embrayage + butée, voire volant moteur bi-masse).',
     sellerQuestion:
-      'L’embrayage patine-t-il déjà en montée ou en accélération franche ?',
+      'L’embrayage patine-t-il déjà en montée ou en accélération franche, et un bruit de volant moteur est-il audible au ralenti ?',
+    checklistItem:
+      'Embrayage & volant moteur : tester le patinage en 3e/4e à bas régime en côte et écouter au point mort (pédale relâchée puis enfoncée) tout claquement de butée ou bi-masse.',
+  },
+  {
+    id: 'exhaust_hole_leak',
+    pattern:
+      /pot\s*d['’\s]?[eé]chappement[\s\S]{0,25}(trou|perc[eé]|fuite|hs|cass[eé]|rouill[eé])|[eé]chappement\s*(trou[eé]|perc[eé]|hs|cass[eé]|fuit)|silencieux\s*(trou[eé]|perc[eé]|hs|cass[eé])/i,
+    negativeContext: /[eé]chappement\s*(neuf|remplac[eé]|chang[eé]|ok)/i,
+    scorePenalty: 12,
+    costIndep: 200,
+    costDealer: 380,
+    isCorrective: true,
+    alertMessage:
+      'Échappement percé / troué signalé (motif de contre-visite au contrôle technique) : prévoir ~200 € – 380 € selon la section atteinte (silencieux arrière vs intermédiaire/catalyseur).',
+    sellerQuestion:
+      'Où se situe exactement le trou sur l’échappement (silencieux arrière ou tube intermédiaire) ?',
+    checklistItem:
+      'Ligne d’échappement : inspecter sous le véhicule l’emplacement exact de la perforation (silencieux arrière simple vs tube intermédiaire / catalyseur) et l’état des fixations.',
   },
   {
     id: 'turbo_issue',
@@ -296,6 +327,7 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
     scorePenalty: 24,
     costIndep: 850,
     costDealer: 1400,
+    isCorrective: true,
     alertMessage:
       'Défaut sur le circuit de suralimentation / turbo signalé : prévoir ~850 € – 1 400 € (et vérifier l’absence de limaille dans l’huile).',
   },
@@ -307,6 +339,7 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
     scorePenalty: 20,
     costIndep: 700,
     costDealer: 1150,
+    isCorrective: true,
     alertMessage:
       'Anomalie d’injection mentionnée : prévoir ~700 € – 1 150 € selon le nombre d’injecteurs concernés.',
   },
@@ -318,6 +351,7 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
     scorePenalty: 18,
     costIndep: 550,
     costDealer: 950,
+    isCorrective: true,
     alertMessage:
       'Alerte antipollution / refus CT pollution / FAP / EGR signalé : passage à la valise OBD et contrôle du système de dépollution indispensables (~550 € – 950 €).',
     sellerQuestion:
@@ -330,6 +364,7 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
     scorePenalty: 16,
     costIndep: 600,
     costDealer: 950,
+    isCorrective: false,
     alertMessage:
       'Kit distribution à prévoir selon l’annonce : prévoir ~600 € – 950 € (kit + pompe à eau) avant de rouler sereinement.',
   },
@@ -341,6 +376,7 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
     scorePenalty: 14,
     costIndep: 320,
     costDealer: 520,
+    isCorrective: true,
     alertMessage:
       'Panne de démarrage / charge signalée (démarreur ou alternateur) : prévoir ~320 € – 520 € et vérifier que le véhicule démarre pour l’essai routier.',
   },
@@ -352,10 +388,13 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
     scorePenalty: 6,
     costIndep: 110,
     costDealer: 170,
+    isCorrective: true,
     alertMessage:
       'Batterie à prévoir / faible signalée : prévoir ~110 € – 170 € et vérifier au multimètre que l’alternateur charge correctement (~14 V moteur tournant).',
     sellerQuestion:
       'Le véhicule démarre-t-il avec des câbles ou un booster pour effectuer un essai routier complet ?',
+    checklistItem:
+      'Batterie & charge alternateur : démarrer le moteur et vérifier que la tension aux bornes de la batterie monte autour de 13,8 V – 14,4 V (alternateur fonctionnel).',
   },
   {
     id: 'brakes_tires_suspension',
@@ -364,6 +403,7 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
     scorePenalty: 10,
     costIndep: 350,
     costDealer: 550,
+    isCorrective: true,
     alertMessage:
       'Éléments de liaison au sol ou freinage à prévoir : chiffrer ~350 € – 550 € selon les essieux concernés.',
   },
@@ -374,6 +414,7 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
     scorePenalty: 5,
     costIndep: 180,
     costDealer: 300,
+    isCorrective: true,
     alertMessage:
       'Mécanisme ou moteur de lève-vitre électrique à prévoir : compter ~180 € – 300 € en garage (~40 € – 70 € en pièce d’occasion).',
   },
@@ -385,6 +426,7 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
     scorePenalty: 6,
     costIndep: 220,
     costDealer: 380,
+    isCorrective: true,
     alertMessage:
       'Climatisation défaillante ou à recharger : prévoir ~220 € – 380 € (recharge + recherche de fuite éventuelle).',
   },
@@ -394,6 +436,7 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
     scorePenalty: 2,
     costIndep: 45,
     costDealer: 90,
+    isCorrective: true,
     alertMessage:
       'Poignée / serrure de boîte à gants signalée : petit défaut d’habitacle (~30 € – 60 € en pièce d’occasion).',
   },
@@ -403,6 +446,7 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
     scorePenalty: 12,
     costIndep: 600,
     costDealer: 1250,
+    isCorrective: false,
     alertMessage:
       'Véhicule grêlé / impacts de grêle signalés : prévoir ~600 € – 1 250 € de débosselage sans peinture (DSP) et vérifier que le véhicule n’a pas été classé VEI par une assurance.',
     sellerQuestion:
@@ -415,6 +459,7 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
     scorePenalty: 6,
     costIndep: 250,
     costDealer: 450,
+    isCorrective: false,
     alertMessage:
       'Défauts esthétiques / carrosserie mentionnés : vérifiez l’absence de corrosion perforante ou de déformation de structure.',
   },
@@ -671,7 +716,7 @@ export function evaluateMileageConsistency(
 
   if (km >= 160000 || observedAnnualKm >= 28000) {
     const wearParts = detectTurboOrFap(extraction)
-      ? 'embrayage, amortisseurs, freins, turbo/FAP'
+      ? 'embrayage, amortisseurs, freins, turbo/échappement'
       : 'embrayage, amortisseurs, freins, distribution';
 
     const severityPrefix =
@@ -964,11 +1009,14 @@ function buildCostTier(indepCost: number): { tier: CostTier; label: string } {
 function detectListingRedFlags(rawNotes?: string, anneeMec?: number | null): {
   scorePenalty: number;
   hasInvalidOrMissingCt: boolean;
+  hasExplicitInvalidCt: boolean;
+  hasCorrectiveWork: boolean;
   isNonRunning: boolean;
   extraIndepCost: number;
   extraDealerCost: number;
   matchedDefectIds: string[];
   declaredDefectsSummary: string[];
+  dynamicChecklistItems: string[];
   alerts: string[];
   questions: string[];
 } {
@@ -976,11 +1024,14 @@ function detectListingRedFlags(rawNotes?: string, anneeMec?: number | null): {
     return {
       scorePenalty: 0,
       hasInvalidOrMissingCt: false,
+      hasExplicitInvalidCt: false,
+      hasCorrectiveWork: false,
       isNonRunning: false,
       extraIndepCost: 0,
       extraDealerCost: 0,
       matchedDefectIds: [],
       declaredDefectsSummary: [],
+      dynamicChecklistItems: [],
       alerts: [],
       questions: [],
     };
@@ -988,11 +1039,14 @@ function detectListingRedFlags(rawNotes?: string, anneeMec?: number | null): {
 
   let scorePenalty = 0;
   let hasInvalidOrMissingCt = false;
+  let hasExplicitInvalidCt = false;
+  let hasCorrectiveWork = false;
   let isNonRunning = false;
   let extraIndepCost = 0;
   let extraDealerCost = 0;
   const matchedDefectIds: string[] = [];
   const declaredDefectsSummary: string[] = [];
+  const dynamicChecklistItems: string[] = [];
   const alerts: string[] = [];
   const questions: string[] = [];
 
@@ -1010,19 +1064,24 @@ function detectListingRedFlags(rawNotes?: string, anneeMec?: number | null): {
     );
   }
 
-  const hasExplicitInvalidCtOrAsIs =
+  const explicitInvalidCtOrAsIs =
     /contr[oô]le\s*technique\s*(valide)?\s*[:\-\n\r]*\s*non\b|ct\s*(valide)?\s*[:\-\n\r]*\s*non\b|ct\s*(de\s*)?plus\s*(de\s*)?6\s*mois|ct\s*(d[eé]pass[eé]|p[eé]rim[eé]|expir[eé]|non\s*valide|[àa]\s*refaire)|refus\s*(au\s*)?(ct|contr[oô]le\s*technique)|contre[- ]visite|\b(en|dans)\s*l['’\s][eé]tat\b|\bpour\s*(pi[eè]ces|m[eé]cano|bricoleur)\b|\bid[eé]al\s*(m[eé]cano|bricoleur)\b|\b[àa]\s*restaurer\b|\bsans\s*(ct|contr[oô]le\s*technique)\b/i.test(
       rawNotes
     );
 
-  if (hasExplicitInvalidCtOrAsIs) {
+  if (explicitInvalidCtOrAsIs) {
     hasInvalidOrMissingCt = true;
+    hasExplicitInvalidCt = true;
     scorePenalty += 22;
+    declaredDefectsSummary.push('Contrôle technique non valide / vente dans l’état');
     alerts.push(
-      'Red flag juridique / contrôle technique (annonce) : contrôle technique non valide, refusé/soumis à contre-visite ou vente en l’état — un CT de moins de 6 mois reste obligatoire pour immatriculer un véhicule de plus de 4 ans.'
+      'Red flag juridique & immatriculation : la mention « vendu en l’état » n’exonère pas de la garantie des vices cachés, mais sans procès-verbal de CT valide (< 6 mois) ou de contre-visite (< 2 mois), l’immatriculation sur l’ANTS sera bloquée jusqu’aux réparations.'
     );
     questions.push(
-      'Quel est le résultat ou le motif exact du contrôle technique et un CT de moins de 6 mois sera-t-il fourni ?'
+      'Disposez-vous d’un procès-verbal de contrôle technique récent (même en contre-visite de moins de 2 mois) listant l’ensemble des points à corriger ?'
+    );
+    dynamicChecklistItems.push(
+      'Procès-verbal de CT : vérifier la date exacte du dernier PV (un PV en contre-visite de moins de 2 mois permet de faire la carte grise ; au-delà ou sans PV, immatriculation impossible avant réparation).'
     );
   } else if (
     typeof anneeMec === 'number' &&
@@ -1057,6 +1116,7 @@ function detectListingRedFlags(rawNotes?: string, anneeMec?: number | null): {
     )
   ) {
     isNonRunning = true;
+    hasCorrectiveWork = true;
     scorePenalty += 25;
     declaredDefectsSummary.push('Véhicule non roulant / immobilisé');
     alerts.push(
@@ -1071,6 +1131,7 @@ function detectListingRedFlags(rawNotes?: string, anneeMec?: number | null): {
     scorePenalty += 20;
     extraIndepCost += 450;
     extraDealerCost += 750;
+    hasCorrectiveWork = true;
     declaredDefectsSummary.push('État « Endommagé » signalé');
     alerts.push(
       'État « Endommagé » signalé dans l’annonce : vérifiez l’origine des dégâts (carrosserie, châssis, choc ou mécanique), l’absence de procédure VGE/VEI et le coût réel de remise en état (~450 € – 750 € indicatif).'
@@ -1084,6 +1145,7 @@ function detectListingRedFlags(rawNotes?: string, anneeMec?: number | null): {
     scorePenalty += 12;
     extraIndepCost += 300;
     extraDealerCost += 500;
+    hasCorrectiveWork = true;
     declaredDefectsSummary.push('Réparations à prévoir');
     alerts.push(
       'Annonce : « réparations à prévoir » mentionnées — vérifier si le contrôle technique est valide ou soumis à contre-visite.'
@@ -1099,10 +1161,16 @@ function detectListingRedFlags(rawNotes?: string, anneeMec?: number | null): {
       scorePenalty += rule.scorePenalty;
       extraIndepCost += rule.costIndep;
       extraDealerCost += rule.costDealer;
+      if (rule.isCorrective) {
+        hasCorrectiveWork = true;
+      }
       declaredDefectsSummary.push(rule.alertMessage.split(':')[0].trim());
       alerts.push(rule.alertMessage);
       if (rule.sellerQuestion) {
         questions.push(rule.sellerQuestion);
+      }
+      if (rule.checklistItem) {
+        dynamicChecklistItems.push(rule.checklistItem);
       }
     }
   }
@@ -1124,11 +1192,14 @@ function detectListingRedFlags(rawNotes?: string, anneeMec?: number | null): {
   return {
     scorePenalty,
     hasInvalidOrMissingCt,
+    hasExplicitInvalidCt,
+    hasCorrectiveWork,
     isNonRunning,
     extraIndepCost,
     extraDealerCost,
     matchedDefectIds,
     declaredDefectsSummary,
+    dynamicChecklistItems,
     alerts,
     questions,
   };
@@ -1172,6 +1243,8 @@ export function evaluateVehicle(
   const listingFlags = detectListingRedFlags(sourceNotes, extraction.annee_mec);
   const priceCheck = evaluatePriceConsistency(extraction, listedPriceEur);
   const contradictionCheck = detectListingContradiction(extraction, sourceNotes);
+
+  let hasCorrectiveWork = listingFlags.hasCorrectiveWork || defautsUtac.length > 0;
 
   const isVeryIncomplete =
     !hasMotor &&
@@ -1381,12 +1454,17 @@ export function evaluateVehicle(
       (/vitre|l[eè]ve/i.test(intituleLower) &&
         listingFlags.matchedDefectIds.includes('window_regulator')) ||
       (/clim/i.test(intituleLower) && listingFlags.matchedDefectIds.includes('ac_issue')) ||
-      (/gan[gt]s?/i.test(intituleLower) && listingFlags.matchedDefectIds.includes('glovebox_latch'));
+      (/gan[gt]s?/i.test(intituleLower) && listingFlags.matchedDefectIds.includes('glovebox_latch')) ||
+      (/embrayage|volant/i.test(intituleLower) &&
+        listingFlags.matchedDefectIds.includes('clutch_flywheel')) ||
+      (/[eé]chappement|silencieux|pot\b/i.test(intituleLower) &&
+        listingFlags.matchedDefectIds.includes('exhaust_hole_leak'));
 
     if (alreadyCoveredByRule || !item.intitule?.trim()) {
       continue;
     }
 
+    hasCorrectiveWork = true;
     const penalty =
       item.gravite_estimee === 'elevee' ? 20 : item.gravite_estimee === 'moyenne' ? 10 : 4;
     rawScore += penalty;
@@ -1410,13 +1488,18 @@ export function evaluateVehicle(
       (/vitre|l[eè]ve/i.test(detailLower) &&
         listingFlags.matchedDefectIds.includes('window_regulator')) ||
       (/clim/i.test(detailLower) && listingFlags.matchedDefectIds.includes('ac_issue')) ||
-      (/gan[gt]s?/i.test(detailLower) && listingFlags.matchedDefectIds.includes('glovebox_latch'));
+      (/gan[gt]s?/i.test(detailLower) && listingFlags.matchedDefectIds.includes('glovebox_latch')) ||
+      (/embrayage|volant/i.test(detailLower) &&
+        listingFlags.matchedDefectIds.includes('clutch_flywheel')) ||
+      (/[eé]chappement|silencieux|pot\b/i.test(detailLower) &&
+        listingFlags.matchedDefectIds.includes('exhaust_hole_leak'));
 
     if (isAlreadyHandled) {
       continue;
     }
 
     if (mention.statut === 'defaut_signale') {
+      hasCorrectiveWork = true;
       rawScore += 18;
       const label = mention.detail ? `${mention.element} (${mention.detail})` : mention.element;
       declaredDefectsSummary.push(label);
@@ -1467,9 +1550,12 @@ export function evaluateVehicle(
     return {
       matchedEngine: matchedEngineResult,
       hasTurboOrForcedInduction,
+      hasCorrectiveWork: false,
       hasInvalidOrMissingCt: listingFlags.hasInvalidOrMissingCt,
+      hasExplicitInvalidCt: listingFlags.hasExplicitInvalidCt,
       isNonRunning: listingFlags.isNonRunning,
       declaredDefectsSummary,
+      dynamicChecklistItems: listingFlags.dynamicChecklistItems,
       mileageCheck,
       postOcrValidation,
       scoreRisque: 0,
@@ -1504,15 +1590,18 @@ export function evaluateVehicle(
 
   const roundedIndep = Math.round(totalIndep / 10) * 10;
   const roundedDealer = Math.round(totalDealer / 10) * 10;
-  const roundedDiy = Math.round((totalIndep * 0.45) / 10) * 10;
+  const roundedDiy = Math.round((totalIndep * 0.55) / 10) * 10;
   const tierInfo = buildCostTier(roundedIndep);
 
   return {
     matchedEngine: matchedEngineResult,
     hasTurboOrForcedInduction,
+    hasCorrectiveWork,
     hasInvalidOrMissingCt: listingFlags.hasInvalidOrMissingCt,
+    hasExplicitInvalidCt: listingFlags.hasExplicitInvalidCt,
     isNonRunning: listingFlags.isNonRunning,
     declaredDefectsSummary,
+    dynamicChecklistItems: listingFlags.dynamicChecklistItems,
     mileageCheck,
     postOcrValidation,
     scoreRisque,

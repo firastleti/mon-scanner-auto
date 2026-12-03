@@ -19,7 +19,11 @@ export interface FullVehicleReport {
   listedPriceEur: number | null;
   effectiveContractPriceEur: number | null;
   isBudgetSegment: boolean;
+  workTypeLabel: 'Travaux correctifs à prévoir' | 'Travaux préventifs estimés';
+  lowChannelLabel: string;
+  highChannelLabel: string;
   residualFloorEur: number;
+  maxRealisticDiscountEur: number;
   truePurchaseCostLow: number | null;
   truePurchaseCostHigh: number | null;
   modelVigilancePoints: ModelVigilancePoint[];
@@ -93,7 +97,7 @@ function buildFallbackModelVigilance(
         ? 'Suralimentation, dépollution & injection'
         : 'Allumage, boîte de vitesses & liaisons au sol',
       detail: hasTurbo
-        ? 'Contrôlez l’absence de jeu/sifflement turbo, l’état de la ligne d’échappement/dépollution et la régularité des vidanges.'
+        ? 'Contrôlez l’absence de jeu/sifflement turbo, l’état de la ligne d’échappement et la régularité des vidanges.'
         : 'Vérifiez la souplesse de passage des vitesses, la régularité du ralenti et l’état des amortisseurs/rotules.',
     },
   ];
@@ -153,7 +157,7 @@ export function buildFullReport(
 
   const isBudgetSegment =
     (listedPriceEur !== null && listedPriceEur < 3000) ||
-    (typeof extraction.annee_mec === 'number' && extraction.annee_mec <= 2006);
+    (typeof extraction.annee_mec === 'number' && extraction.annee_mec <= 2008);
 
   const suggestedDiscountLow = isBudgetSegment
     ? evaluation.estimatedRepairCost.diyOrUsedParts
@@ -161,6 +165,17 @@ export function buildFullReport(
   const suggestedDiscountHigh = isBudgetSegment
     ? evaluation.estimatedRepairCost.independant
     : evaluation.estimatedRepairCost.concession;
+
+  const workTypeLabel: FullVehicleReport['workTypeLabel'] = evaluation.hasCorrectiveWork
+    ? 'Travaux correctifs à prévoir'
+    : 'Travaux préventifs estimés';
+
+  const lowChannelLabel = isBudgetSegment
+    ? 'Pièces / auto-réparation'
+    : 'Garagiste indépendant';
+  const highChannelLabel = isBudgetSegment
+    ? 'Garagiste indépendant'
+    : 'Concession';
 
   const truePurchaseCostLow =
     listedPriceEur !== null ? listedPriceEur + suggestedDiscountLow : null;
@@ -172,6 +187,9 @@ export function buildFullReport(
     : evaluation.hasInvalidOrMissingCt
       ? 300
       : 450;
+
+  const maxRealisticDiscountEur =
+    listedPriceEur !== null ? Math.max(0, listedPriceEur - residualFloorEur) : 2500;
 
   let targetPriceLow: number | null = null;
   let targetPriceHigh: number | null = null;
@@ -212,40 +230,52 @@ export function buildFullReport(
             : `Dossier nécessitant de la vigilance (score ${displayedScore}/100). Vérifiez attentivement les points d’attention administratifs, l’historique d’entretien et l’état général lors de la visite.`
           : `Dossier globalement favorable (score ${displayedScore}/100) sur les éléments analysés, sous réserve de vérifier les documents officiels et l’historique d’entretien.`;
 
-  const highChannelLabel = isBudgetSegment ? 'garagiste indépendant' : 'concession';
-  const lowChannelLabel = isBudgetSegment
-    ? 'pièces occasion / auto-réparation'
-    : 'garagiste indépendant';
-
   const severeDamageTail = evaluation.hasTurboOrForcedInduction
     ? 'En cas d’encrassement avancé ou de casse moteur/turbo, les frais réels peuvent être nettement supérieurs.'
     : 'En cas d’avarie moteur interne ou de corrosion structurelle découverte au démontage, les frais réels peuvent être nettement supérieurs.';
 
   const repairScopeDetail =
     suggestedDiscountHigh > 0
-      ? `L’estimation couvre la remise à niveau préventive (${lowChannelLabel} : ${suggestedDiscountLow.toLocaleString(
+      ? `L’estimation couvre la remise à niveau (${lowChannelLabel.toLowerCase()} : ${suggestedDiscountLow.toLocaleString(
           'fr-FR'
-        )} € ; ${highChannelLabel} : ${suggestedDiscountHigh.toLocaleString(
+        )} € ; ${highChannelLabel.toLowerCase()} : ${suggestedDiscountHigh.toLocaleString(
           'fr-FR'
         )} €). ${severeDamageTail}`
       : '';
 
-  const argumentSummary =
-    suggestedDiscountHigh > 0
-      ? isBudgetSegment && listedPriceEur !== null && listedPriceEur <= 1500
-        ? `À ${listedPriceEur.toLocaleString(
-            'fr-FR'
-          )} €, le tarif tient déjà compte de l’âge du véhicule, mais vous pouvez viser une baisse de ${suggestedDiscountLow.toLocaleString(
-            'fr-FR'
-          )} € à ${suggestedDiscountHigh.toLocaleString(
-            'fr-FR'
-          )} € (sans descendre sous la valeur plancher de référence ~${residualFloorEur} €) pour couvrir les pièces à remplacer.`
-        : `Visez une remise ou prise en charge entre ${suggestedDiscountLow.toLocaleString(
-            'fr-FR'
-          )} € (${lowChannelLabel}) et ${suggestedDiscountHigh.toLocaleString(
-            'fr-FR'
-          )} € (${highChannelLabel}) pour couvrir les travaux préventifs à venir et sécuriser votre budget.`
-      : `Aucun poste de réparation majeur chiffré automatiquement à ce stade ; basez votre négociation sur l’état réel constaté lors de l’essai, l’usure des consommables (pneus, freins) et l’historique des factures.`;
+  let argumentSummary =
+    'Aucun poste de réparation majeur chiffré automatiquement à ce stade ; basez votre négociation sur l’état réel constaté lors de l’essai, l’usure des consommables (pneus, freins) et l’historique des factures.';
+
+  if (suggestedDiscountHigh > 0) {
+    if (listedPriceEur !== null && isCappedAtResidualFloor) {
+      argumentSummary =
+        maxRealisticDiscountEur > 0
+          ? `À ${listedPriceEur.toLocaleString(
+              'fr-FR'
+            )} €, le tarif intègre déjà l’état du véhicule : la marge de négociation réaliste est limitée à ${maxRealisticDiscountEur.toLocaleString(
+              'fr-FR'
+            )} € (prix cible plancher ~${residualFloorEur} €). Au-delà, l’opération n’est rentable que si vous réalisez les réparations vous-même.`
+          : `À ${listedPriceEur.toLocaleString(
+              'fr-FR'
+            )} €, le véhicule est déjà au niveau de sa valeur plancher (~${residualFloorEur} €) ; l’achat ne se justifie que pour pièces ou auto-réparation à moindre coût.`;
+    } else if (isBudgetSegment && listedPriceEur !== null && listedPriceEur <= 1500) {
+      const cappedLow = Math.min(suggestedDiscountLow, maxRealisticDiscountEur);
+      const cappedHigh = Math.min(suggestedDiscountHigh, maxRealisticDiscountEur);
+      argumentSummary = `À ${listedPriceEur.toLocaleString(
+        'fr-FR'
+      )} €, le tarif tient déjà compte de l’âge du véhicule, mais vous pouvez viser une baisse de ${cappedLow.toLocaleString(
+        'fr-FR'
+      )} € à ${cappedHigh.toLocaleString(
+        'fr-FR'
+      )} € (sans descendre sous la valeur plancher ~${residualFloorEur} €) pour couvrir les pièces à remplacer.`;
+    } else {
+      argumentSummary = `Visez une remise ou prise en charge entre ${suggestedDiscountLow.toLocaleString(
+        'fr-FR'
+      )} € (${lowChannelLabel.toLowerCase()}) et ${suggestedDiscountHigh.toLocaleString(
+        'fr-FR'
+      )} € (${highChannelLabel.toLowerCase()}) pour couvrir les travaux à prévoir et sécuriser votre budget.`;
+    }
+  }
 
   const isPreObd2Petrol =
     typeof extraction.annee_mec === 'number' &&
@@ -258,13 +288,15 @@ export function buildFullReport(
       ? 'Lors de l’essai routier : tester le freinage en ligne droite, l’absence de vibrations au volant, le passage souple des rapports et la stabilité du ralenti à chaud.'
       : 'Lors de l’essai routier : tester le freinage en ligne droite, l’absence de vibrations au volant, le passage des rapports et l’absence de voyant moteur/antipollution.';
 
-  const inspectionChecklist: string[] = [
+  const baseChecklist: string[] = [
     'Vérifier la concordance stricte entre le VIN / numéro de série sur le pare-brise ou châssis, la carte grise et le rapport Histovec.',
     'Exiger l’intégralité des factures d’entretien datées et kilométrées (pièces et main-d’œuvre) ainsi que les procès-verbaux de contrôle technique.',
     'À froid (moteur non démarré avant votre arrivée), tirer la jauge pour contrôler le niveau et l’aspect de l’huile, et écouter le démarrage sans fumée ni claquement.',
     'Contrôler l’état des pneus (usure régulière), des disques/plaquettes de frein, de la carrosserie (alignement, corrosion des bas de caisse) et tester les équipements électriques.',
     roadTestCheck,
   ];
+
+  const inspectionChecklist = [...baseChecklist, ...evaluation.dynamicChecklistItems];
 
   if (evaluation.matchedEngine?.id === 'psa_1_2_puretech_eb2') {
     inspectionChecklist.push(
@@ -288,7 +320,11 @@ export function buildFullReport(
     docRequests.push('le rapport Histovec complet');
   }
   if (!hasUtacDefects) {
-    docRequests.push('le dernier contrôle technique');
+    docRequests.push(
+      evaluation.hasExplicitInvalidCt
+        ? 'le dernier procès-verbal de contrôle technique (même en contre-visite)'
+        : 'le dernier contrôle technique'
+    );
   }
   docRequests.push('les factures d’entretien');
 
@@ -309,7 +345,11 @@ export function buildFullReport(
 
   const technique = `Bonjour, au sujet de votre ${shortVehicleLabel}${primaryRiskFocus}, pouvez-vous me confirmer l’historique d’entretien complet (dates, kilométrages et factures détaillées), me partager ${
     !hasMileageReadings ? 'le rapport Histovec ainsi que ' : ''
-  }le dernier contrôle technique ?${specificQuestionsTail}`;
+  }${
+    evaluation.hasExplicitInvalidCt
+      ? 'le dernier procès-verbal de contrôle technique (même en contre-visite)'
+      : 'le dernier contrôle technique'
+  } ?${specificQuestionsTail}`;
 
   const proposedTarget =
     targetPriceHigh !== null ? `${targetPriceHigh.toLocaleString('fr-FR')} €` : null;
@@ -329,7 +369,7 @@ export function buildFullReport(
     'Avant le paiement : exiger un certificat de non-gage / situation administrative récent et vérifier l’identité du vendeur sur la carte grise.',
     'Le jour de la vente : remplir ensemble le formulaire Cerfa n° 15776*02 (déclaration de cession) en deux exemplaires, barrer la carte grise avec la mention "Vendu le [date] à [heure]" et signer.',
     'Code de cession : demander au vendeur le code de cession remis après l’enregistrement de la cession (ou vérifier l’enregistrement sur France Titres / ANTS).',
-    'Immatriculation : effectuer la demande de certificat d’immatriculation à votre nom dans un délai d’1 mois maximum avec justificatif d’identité, justificatif de domicile, assurance et contrôle technique valide.',
+    'Immatriculation : effectuer la demande de certificat d’immatriculation à votre nom dans un délai d’1 mois maximum avec justificatif d’identité, justificatif de domicile, assurance et procès-verbal de contrôle technique valide (< 6 mois, ou en contre-visite < 2 mois).',
   ];
 
   const paymentAntiFraudChecklist: string[] = [
@@ -390,8 +430,8 @@ Veuillez agréer, Madame, Monsieur, l’expression de mes salutations distingué
 [Signature]`;
 
   const ageCaveat =
-    typeof extraction.annee_mec === 'number' && extraction.annee_mec <= 2006
-      ? ' Attention : sur un véhicule ancien à petit budget, les tribunaux apprécient strictement la notion de vice caché au regard de la vétusté normale et du prix payé.'
+    typeof extraction.annee_mec === 'number' && extraction.annee_mec <= 2008
+      ? ' Attention : sur un véhicule ancien à petit budget (ou vendu avec défauts déclarés), les tribunaux apprécient strictement la notion de vice caché au regard de la vétusté normale et du prix payé.'
       : '';
 
   const litigationInformativeNote = `Note informative (à ne pas inclure dans le courrier) : Ce modèle est fourni à titre purement documentaire et ne constitue pas un conseil juridique personnalisé. En matière de vice caché, la charge de la preuve (constat, diagnostic ou expertise contradictoire) est déterminante ; rapprochez-vous de votre protection juridique ou d’un avocat avant envoi.${ageCaveat}`;
@@ -404,7 +444,11 @@ Veuillez agréer, Madame, Monsieur, l’expression de mes salutations distingué
     listedPriceEur,
     effectiveContractPriceEur,
     isBudgetSegment,
+    workTypeLabel,
+    lowChannelLabel,
+    highChannelLabel,
     residualFloorEur,
+    maxRealisticDiscountEur,
     truePurchaseCostLow,
     truePurchaseCostHigh,
     modelVigilancePoints,
