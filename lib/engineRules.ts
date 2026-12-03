@@ -48,6 +48,7 @@ export interface EngineRule {
   organGroup: OrganGroup;
   matchKeywords: RegExp;
   excludeHybrid?: boolean;
+  excludeDiesel?: boolean;
   cnitPrefixes?: string[];
   fixYear: number;
   fixMonth: number;
@@ -114,8 +115,9 @@ export const ENGINE_RULES: EngineRule[] = [
     id: 'psa_1_2_puretech_eb2',
     label: '1.2 PureTech (EB2) — Courroie humide',
     organGroup: 'distribution',
-    matchKeywords: /puretech|1\.2\s*eb2|110|130\s*ch/i,
+    matchKeywords: /\bpuretech\b|1\.2\s*eb2|\beb2\b/i,
     excludeHybrid: true,
+    excludeDiesel: true,
     cnitPrefixes: ['M10PGTVP'],
     fixYear: 2023,
     fixMonth: 3,
@@ -132,7 +134,7 @@ export const ENGINE_RULES: EngineRule[] = [
     id: 'psa_1_5_bluehdi_dv5',
     label: '1.5 BlueHDi (DV5) — Chaîne d’arbres à cames (7mm vs 8mm)',
     organGroup: 'distribution',
-    matchKeywords: /bluehdi|1\.5\s*hdi|dv5|100\s*ch|130\s*ch\s*diesel/i,
+    matchKeywords: /bluehdi|1\.5\s*hdi|dv5/i,
     cnitPrefixes: ['M10PGTVD', 'M10PGTVL'],
     fixYear: 2023,
     fixMonth: 2,
@@ -150,6 +152,7 @@ export const ENGINE_RULES: EngineRule[] = [
     label: '1.6 THP / PureTech 180+ (EP6) — Chaîne & encrassement',
     organGroup: 'distribution',
     matchKeywords: /\bthp\b|\bep6\b|1\.6\s*(thp|vti)/i,
+    excludeDiesel: true,
     cnitPrefixes: ['M10PGTTH', 'M10PGTEP'],
     fixYear: 2016,
     fixMonth: 6,
@@ -167,6 +170,7 @@ export const ENGINE_RULES: EngineRule[] = [
     label: '1.2 TCe (H5Ft) — Consommation d’huile & chaîne',
     organGroup: 'injection',
     matchKeywords: /1\.2\s*tce|h5ft|tce\s*(115|120|125|130)/i,
+    excludeDiesel: true,
     cnitPrefixes: ['M10RNTCE', 'M10RNH5F'],
     fixYear: 2016,
     fixMonth: 7,
@@ -309,15 +313,15 @@ export const LISTING_DEFECT_RULES: ListingDefectRule[] = [
   {
     id: 'dpf_egr_engine_light',
     pattern:
-      /voyant\s*(moteur|antipollution|diag)|fap\s*(bouch[eé]|colmat[eé]|hs|[àa]\s*nettoyer|[àa]\s*changer)|vanne\s*egr\s*(hs|encrass[eé]e|[àa]\s*changer)|mode\s*d[eé]grad[eé]/i,
+      /voyant\s*(moteur|antipollution|diag)|fap\s*(bouch[eé]|colmat[eé]|hs|[àa]\s*nettoyer|[àa]\s*changer)|vanne\s*egr\s*(hs|encrass[eé]e|[àa]\s*changer)|mode\s*d[eé]grad[eé]|refus\s*(au\s*)?(ct|contr[oô]le\s*technique)[\s\S]{0,30}pollu|pollu[\s\S]{0,30}refus\s*(au\s*)?(ct|contr[oô]le\s*technique)/i,
     negativeContext: /fap\s*(neuf|remplac[eé]|nettoy[eé])|vanne\s*egr\s*(neuve|remplac[eé]e)/i,
-    scorePenalty: 16,
-    costIndep: 450,
-    costDealer: 800,
+    scorePenalty: 18,
+    costIndep: 550,
+    costDealer: 950,
     alertMessage:
-      'Alerte antipollution / voyant moteur / mode dégradé signalé : passage à la valise OBD indispensable avant achat (~450 € – 800 €).',
+      'Alerte antipollution / refus CT pollution / FAP / EGR signalé : passage à la valise OBD et contrôle du système de dépollution indispensables (~550 € – 950 €).',
     sellerQuestion:
-      'Avez-vous le relevé des codes défauts OBD correspondant au voyant moteur / antipollution ?',
+      'Quel est le motif exact du refus / de l’alerte antipollution (opacité des fumées, FAP, vanne EGR, injecteurs) ?',
   },
   {
     id: 'timing_belt_chain_due',
@@ -792,14 +796,22 @@ function mapUtacDefectToOrganAndCost(defect: UtacDefect): {
 function buildZfeWarning(
   vignette: EngineEvaluationResult['critAir']['vignette'],
   year: number | null,
-  source: EngineEvaluationResult['critAir']['source']
+  source: EngineEvaluationResult['critAir']['source'],
+  isDiesel?: boolean
 ): string | null {
   if (vignette === 'Crit’Air 3') {
-    const yearCaveat =
-      source === 'estimation_annee' && year === 1997
-        ? ' (Attention : un véhicule immatriculé début 1997 peut être homologué Euro 1 / Non classé — vérifiez le champ V.9 sur la carte grise).'
-        : '';
-    return `Restrictions ZFE : les véhicules Crit’Air 3 font l’objet de restrictions de circulation dans plusieurs métropoles (ex. Grand Paris, Lyon).${yearCaveat}`;
+    const caveats: string[] = [];
+    if (source === 'estimation_annee' && year === 1997) {
+      caveats.push(
+        'un véhicule immatriculé début 1997 peut être homologué Euro 1 / Non classé — vérifiez le champ V.9'
+      );
+    } else if (source === 'estimation_annee' && isDiesel && year && year <= 2010) {
+      caveats.push(
+        'vérifiez le champ V.9 sur la carte grise (Euro 4 = Crit’Air 3, Euro 5 = Crit’Air 2)'
+      );
+    }
+    const detail = caveats.length > 0 ? ` (${caveats.join(' ; ')})` : '';
+    return `Restrictions ZFE : les véhicules Crit’Air 3 font l’objet de restrictions de circulation dans plusieurs métropoles (ex. Grand Paris, Lyon).${detail}`;
   }
   if (
     vignette === 'Crit’Air 4' ||
@@ -816,9 +828,9 @@ export function computeCritAir(
   rawNotes?: string
 ): EngineEvaluationResult['critAir'] {
   const motorText = `${extraction.motorisation_texte ?? ''} ${extraction.modele ?? ''}`.toLowerCase();
-  const isDiesel = /diesel|hdi|bluehdi|tdi|dci|cdti|jtd|multijet|d-4d|skyactiv-d/i.test(
-    motorText
-  );
+  const isDiesel =
+    /diesel|hdi|bluehdi|tdi|dci|cdti|jtd|multijet|d-4d|skyactiv-d/i.test(motorText) ||
+    (rawNotes ? /\bdiesel\b|\bhdi\b|\bbluehdi\b|\btdi\b|\bdci\b/i.test(rawNotes) : false);
   const isElectricOrHydrogen =
     /\b(électrique|electrique|ev|100%\s*élec|hydrogène|hydrogene)\b/i.test(motorText);
 
@@ -832,7 +844,7 @@ export function computeCritAir(
     return {
       vignette: 'Non classé / Inconnu',
       source: 'estimation_annee',
-      zfeWarning: buildZfeWarning('Non classé / Inconnu', year, 'estimation_annee'),
+      zfeWarning: buildZfeWarning('Non classé / Inconnu', year, 'estimation_annee', isDiesel),
     };
   }
 
@@ -846,7 +858,7 @@ export function computeCritAir(
         return {
           vignette: 'Non classé / Inconnu',
           source: 'norme_euro_v9',
-          zfeWarning: buildZfeWarning('Non classé / Inconnu', year, 'norme_euro_v9'),
+          zfeWarning: buildZfeWarning('Non classé / Inconnu', year, 'norme_euro_v9', isDiesel),
         };
       }
       if (!isDiesel) {
@@ -856,7 +868,7 @@ export function computeCritAir(
           return {
             vignette: 'Crit’Air 3',
             source: 'norme_euro_v9',
-            zfeWarning: buildZfeWarning('Crit’Air 3', year, 'norme_euro_v9'),
+            zfeWarning: buildZfeWarning('Crit’Air 3', year, 'norme_euro_v9', false),
           };
         }
       } else {
@@ -865,21 +877,21 @@ export function computeCritAir(
           return {
             vignette: 'Crit’Air 3',
             source: 'norme_euro_v9',
-            zfeWarning: buildZfeWarning('Crit’Air 3', year, 'norme_euro_v9'),
+            zfeWarning: buildZfeWarning('Crit’Air 3', year, 'norme_euro_v9', true),
           };
         }
         if (euroNum === 3) {
           return {
             vignette: 'Crit’Air 4',
             source: 'norme_euro_v9',
-            zfeWarning: buildZfeWarning('Crit’Air 4', year, 'norme_euro_v9'),
+            zfeWarning: buildZfeWarning('Crit’Air 4', year, 'norme_euro_v9', true),
           };
         }
         if (euroNum === 2) {
           return {
             vignette: 'Crit’Air 5',
             source: 'norme_euro_v9',
-            zfeWarning: buildZfeWarning('Crit’Air 5', year, 'norme_euro_v9'),
+            zfeWarning: buildZfeWarning('Crit’Air 5', year, 'norme_euro_v9', true),
           };
         }
       }
@@ -897,13 +909,13 @@ export function computeCritAir(
       return {
         vignette: 'Crit’Air 3',
         source: 'estimation_annee',
-        zfeWarning: buildZfeWarning('Crit’Air 3', year, 'estimation_annee'),
+        zfeWarning: buildZfeWarning('Crit’Air 3', year, 'estimation_annee', false),
       };
     }
     return {
       vignette: 'Non classé / Inconnu',
       source: 'estimation_annee',
-      zfeWarning: buildZfeWarning('Non classé / Inconnu', year, 'estimation_annee'),
+      zfeWarning: buildZfeWarning('Non classé / Inconnu', year, 'estimation_annee', false),
     };
   } else {
     if (year >= 2011) return { vignette: 'Crit’Air 2', source: 'estimation_annee', zfeWarning: null };
@@ -911,27 +923,27 @@ export function computeCritAir(
       return {
         vignette: 'Crit’Air 3',
         source: 'estimation_annee',
-        zfeWarning: buildZfeWarning('Crit’Air 3', year, 'estimation_annee'),
+        zfeWarning: buildZfeWarning('Crit’Air 3', year, 'estimation_annee', true),
       };
     }
     if (year >= 2001) {
       return {
         vignette: 'Crit’Air 4',
         source: 'estimation_annee',
-        zfeWarning: buildZfeWarning('Crit’Air 4', year, 'estimation_annee'),
+        zfeWarning: buildZfeWarning('Crit’Air 4', year, 'estimation_annee', true),
       };
     }
     if (year >= 1997) {
       return {
         vignette: 'Crit’Air 5',
         source: 'estimation_annee',
-        zfeWarning: buildZfeWarning('Crit’Air 5', year, 'estimation_annee'),
+        zfeWarning: buildZfeWarning('Crit’Air 5', year, 'estimation_annee', true),
       };
     }
     return {
       vignette: 'Non classé / Inconnu',
       source: 'estimation_annee',
-      zfeWarning: buildZfeWarning('Non classé / Inconnu', year, 'estimation_annee'),
+      zfeWarning: buildZfeWarning('Non classé / Inconnu', year, 'estimation_annee', true),
     };
   }
 }
@@ -999,7 +1011,7 @@ function detectListingRedFlags(rawNotes?: string, anneeMec?: number | null): {
   }
 
   const hasExplicitInvalidCtOrAsIs =
-    /contr[oô]le\s*technique\s*(valide)?\s*[:\-\n\r]*\s*non\b|ct\s*(valide)?\s*[:\-\n\r]*\s*non\b|ct\s*(de\s*)?plus\s*(de\s*)?6\s*mois|ct\s*(d[eé]pass[eé]|p[eé]rim[eé]|expir[eé]|non\s*valide|[àa]\s*refaire)|\b(en|dans)\s*l['’\s][eé]tat\b|\bpour\s*(pi[eè]ces|m[eé]cano|bricoleur)\b|\bid[eé]al\s*(m[eé]cano|bricoleur)\b|\b[àa]\s*restaurer\b|\bsans\s*(ct|contr[oô]le\s*technique)\b/i.test(
+    /contr[oô]le\s*technique\s*(valide)?\s*[:\-\n\r]*\s*non\b|ct\s*(valide)?\s*[:\-\n\r]*\s*non\b|ct\s*(de\s*)?plus\s*(de\s*)?6\s*mois|ct\s*(d[eé]pass[eé]|p[eé]rim[eé]|expir[eé]|non\s*valide|[àa]\s*refaire)|refus\s*(au\s*)?(ct|contr[oô]le\s*technique)|contre[- ]visite|\b(en|dans)\s*l['’\s][eé]tat\b|\bpour\s*(pi[eè]ces|m[eé]cano|bricoleur)\b|\bid[eé]al\s*(m[eé]cano|bricoleur)\b|\b[àa]\s*restaurer\b|\bsans\s*(ct|contr[oô]le\s*technique)\b/i.test(
       rawNotes
     );
 
@@ -1007,10 +1019,10 @@ function detectListingRedFlags(rawNotes?: string, anneeMec?: number | null): {
     hasInvalidOrMissingCt = true;
     scorePenalty += 22;
     alerts.push(
-      'Red flag juridique / vente « en l’état » (annonce) : contrôle technique non valide ou dépassé (> 6 mois), vente en l’état ou réservée mécano/bricoleur — un CT de moins de 6 mois reste obligatoire pour immatriculer un véhicule de plus de 4 ans.'
+      'Red flag juridique / contrôle technique (annonce) : contrôle technique non valide, refusé/soumis à contre-visite ou vente en l’état — un CT de moins de 6 mois reste obligatoire pour immatriculer un véhicule de plus de 4 ans.'
     );
     questions.push(
-      'Un contrôle technique de moins de 6 mois sera-t-il bien passé avant la vente ?'
+      'Quel est le résultat ou le motif exact du contrôle technique et un CT de moins de 6 mois sera-t-il fourni ?'
     );
   } else if (
     typeof anneeMec === 'number' &&
@@ -1048,10 +1060,10 @@ function detectListingRedFlags(rawNotes?: string, anneeMec?: number | null): {
     scorePenalty += 25;
     declaredDefectsSummary.push('Véhicule non roulant / immobilisé');
     alerts.push(
-      'Véhicule non roulant / immobilisé : prévoir un transport sur plateau (essai routier impossible) et une remise en route complète (batterie, fluides, freins, pneus, distribution).'
+      'Véhicule non roulant / immobilisé : prévoir un transport sur plateau (essai routier impossible) et une remise en route complète (batterie, fluides, freins, pneus, distribution) — à réserver à un connaisseur ou à un prix cohérent avec l’état.'
     );
     questions.push(
-      'Le moteur tourne-t-il à la main ou avec des câbles de démarrage, et pourquoi le véhicule a-t-il été immobilisé ?'
+      'Pourquoi le véhicule est-il non roulant, le moteur démarre-t-il et de quand datent les pièces récentes éventuelles ?'
     );
   }
 
@@ -1140,6 +1152,10 @@ export function evaluateVehicle(
   }`.trim();
   const cnitUpper = (extraction.cnit ?? '').toUpperCase();
   const hybridDetected = isHybridText(combinedEngineText);
+  const isDieselVehicle =
+    /\bdiesel\b|\bhdi\b|\bbluehdi\b|\btdi\b|\bdci\b|\bcdti\b|\bjtd\b|\bmultijet\b/i.test(
+      `${combinedEngineText} ${sourceNotes ?? ''}`
+    );
   const hasTurboOrForcedInduction = detectTurboOrFap(extraction);
 
   const alerts: string[] = [];
@@ -1239,6 +1255,9 @@ export function evaluateVehicle(
 
   for (const rule of ENGINE_RULES) {
     if (rule.excludeHybrid && hybridDetected) {
+      continue;
+    }
+    if (rule.excludeDiesel && isDieselVehicle) {
       continue;
     }
 

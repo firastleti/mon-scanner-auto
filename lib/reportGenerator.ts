@@ -239,7 +239,7 @@ export function buildFullReport(
             'fr-FR'
           )} € à ${suggestedDiscountHigh.toLocaleString(
             'fr-FR'
-          )} € (sans descendre sous la valeur plancher d’un véhicule roulant ~${residualFloorEur} €) pour couvrir les pièces à remplacer.`
+          )} € (sans descendre sous la valeur plancher de référence ~${residualFloorEur} €) pour couvrir les pièces à remplacer.`
         : `Visez une remise ou prise en charge entre ${suggestedDiscountLow.toLocaleString(
             'fr-FR'
           )} € (${lowChannelLabel}) et ${suggestedDiscountHigh.toLocaleString(
@@ -252,9 +252,11 @@ export function buildFullReport(
     extraction.annee_mec < 2001 &&
     !evaluation.hasTurboOrForcedInduction;
 
-  const roadTestCheck = isPreObd2Petrol
-    ? 'Lors de l’essai routier : tester le freinage en ligne droite, l’absence de vibrations au volant, le passage souple des rapports et la stabilité du ralenti à chaud.'
-    : 'Lors de l’essai routier : tester le freinage en ligne droite, l’absence de vibrations au volant, le passage des rapports et l’absence de voyant moteur/antipollution.';
+  const roadTestCheck = evaluation.isNonRunning
+    ? 'Véhicule non roulant : ne pas compter sur un essai routier — vérifier si le moteur démarre, tourne rond au ralenti sans fumée excessive et identifier la cause exacte de l’immobilisation.'
+    : isPreObd2Petrol
+      ? 'Lors de l’essai routier : tester le freinage en ligne droite, l’absence de vibrations au volant, le passage souple des rapports et la stabilité du ralenti à chaud.'
+      : 'Lors de l’essai routier : tester le freinage en ligne droite, l’absence de vibrations au volant, le passage des rapports et l’absence de voyant moteur/antipollution.';
 
   const inspectionChecklist: string[] = [
     'Vérifier la concordance stricte entre le VIN / numéro de série sur le pare-brise ou châssis, la carte grise et le rapport Histovec.',
